@@ -19,7 +19,7 @@ fn synth_and_drums() -> Rig {
 
 #[test]
 fn a_note_held_while_the_view_changes_or_an_overlay_opens_gets_its_note_off() {
-    let held = ["NoteOn 1 52 108", "NoteOff 1 52"];
+    let held = ["NoteOn 1 52 20", "NoteOff 1 52"];
     // The current MiniSynth's own editor keeps its keyboard (an editor follows the current track): the note
     // sounds until its release.
     let mut rig = synth_and_drums();

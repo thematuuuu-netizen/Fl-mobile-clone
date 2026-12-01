@@ -6,8 +6,9 @@ use eframe::egui::{self, Align2, Color32, Id, Pos2, Rangef, Rect, Sense, vec2};
 
 use crate::metrics::Metrics;
 use crate::settings::Settings;
+use crate::ui::midi_body::MidiBody;
 use crate::ui::piano_roll::notes::in_scale;
-use crate::ui::{Finger, UiCtx, fingers, focus_lost, widgets};
+use crate::ui::{buttons, midi_body, Finger, UiCtx, fingers, focus_lost, widgets};
 
 /// A black key's width, as a share of a white key's (1.4 U on a 2 U white key).
 const BLACK_KEY_W: f32 = 0.7;
@@ -127,8 +128,9 @@ pub fn slots(range: RangeInclusive<u8>, scale: Option<(u8, u16)>) -> f32 {
 
 /// The keys of the MIDI `range` that show in a row `width` points wide, at `u` points per U and the shared `view`
 /// (its left edge in this layout's slots): the range's first key at the view's slot 0, so a row an octave up shows each key over the key an octave below it. A
-/// white key takes one slot `view.white_w` U wide; a black key, 0.7 of that, is centred on the boundary of the white
-/// keys around it. With a `scale` (the `Scale` layout) only the scale's tones are keys, each a white key's slot.
+/// white key takes one slot `view.white_w` U wide; a black key, 0.7 of that, sits off the boundary of the white
+/// keys around it by its degree's share of a white key (the 19-key prototype's offsets: C# −0.055, D# +0.055,
+/// F# −0.075, G# 0, A# +0.075). With a `scale` (the `Scale` layout) only the scale's tones are keys, each a white key's slot.
 pub fn keyboard_keys(
     width: f32,
     u: f32,
@@ -144,7 +146,14 @@ pub fn keyboard_keys(
     for midi in first..=last {
         let black = scale.is_none() && is_black(midi);
         let x = if black {
-            Rangef::new(slot * w, slot * w).expand(BLACK_KEY_W * w / 2.0)
+            let off = match midi % 12 {
+                1 => -0.055,
+                3 => 0.055,
+                6 => -0.075,
+                8 => 0.0,
+                _ => 0.075,
+            };
+            Rangef::new((slot + off) * w, (slot + off) * w).expand(BLACK_KEY_W * w / 2.0)
         } else if slot_key(midi, scale) {
             slot += 1.0;
             Rangef::new((slot - 1.0) * w, slot * w)
@@ -178,7 +187,7 @@ pub fn second_row(piano: bool, on: bool, keys: Rect, m: &Metrics) -> bool {
     piano && on && keys.height() > m.u(TWO_ROWS_MIN)
 }
 
-/// The piano's place: the keys rect R ([`crate::ui::keyboard_settings::piano_rect`]), whether the second row shows
+/// The piano's place: the keys rect R (the body's window, in the panel; the strip floats over its top), whether the second row shows
 /// ([`second_row`]), and the shared scroll and zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piano {
@@ -528,6 +537,47 @@ fn paint(
     }
 }
 
+/// The frame shadows over the keys in the panel's window (`frame`, one white key `w` points wide): the 19-key
+/// prototype's bezel cue — the keys slide under the window's frame when they scroll, so the frame is fixed to the
+/// window, not to the keys. A top gradient (black α 0.92 → 0 over 64.8 % of the key height), a left edge (α 0.5 → 0
+/// over 0.44 white keys), a right edge (α 0 → 0.32 over 0.28 white keys) and a bottom edge (α 0 → 0.5 over the
+/// bottom 0.8 %). Drawn as meshes, over the keys, after them — and only by the panel, never by the keyboard in
+/// pickers.
+pub fn frame_shadows(painter: &egui::Painter, frame: Rect, w: f32) {
+    if frame.is_negative() || w <= 0.0 {
+        return;
+    }
+    let black = |a: u8| Color32::from_black_alpha(a);
+    // Top: black α 0.92 at the top fading to 0 at 64.8 % of the height.
+    let top = frame.with_max_y(frame.top() + 0.648 * frame.height());
+    buttons::gradient(painter, top, black(235), Color32::TRANSPARENT);
+    // Bottom: 0 at its top fading to α 0.5 at the bottom edge, over the bottom 0.8 %.
+    let bottom = frame.with_min_y(frame.bottom() - 0.008 * frame.height());
+    buttons::gradient(painter, bottom, Color32::TRANSPARENT, black(128));
+    // Left: α 0.5 at the edge fading to 0 over 0.44 white keys; right: 0 fading to α 0.32 at the edge over 0.28.
+    let left = frame.with_max_x(frame.left() + 0.44 * w);
+    h_gradient(painter, left, black(128), Color32::TRANSPARENT);
+    let right = frame.with_min_x(frame.right() - 0.28 * w);
+    h_gradient(painter, right, Color32::TRANSPARENT, black(82));
+}
+
+/// A horizontal gradient mesh over `rect`: `left` at its left edge, `right` at its right edge (the horizontal
+/// [`buttons::gradient`]).
+fn h_gradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
+    let mut mesh = egui::Mesh::default();
+    for (p, color) in [
+        (rect.left_top(), left),
+        (rect.right_top(), right),
+        (rect.right_bottom(), right),
+        (rect.left_bottom(), left),
+    ] {
+        mesh.colored_vertex(p, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+}
+
 /// One draw of a key's press amount `p` toward its target T: p + k·(T − p), k = 0.9 while rising, else 0.175. Within
 /// 0.001 of T it lands on T (invisible, and the frames it asks for stop).
 pub fn press_tick(p: f32, target: f32) -> f32 {
@@ -603,18 +653,15 @@ pub fn key_name(midi: u8, root: bool, middle_c_is_c4: bool) -> String {
     format!("{name}{}", n.div_euclid(12))
 }
 
-/// The bottom keyboard panel's backdrop: `controlFill` over the whole `panel` (the bar, the keys and the pads alike);
-/// while the wheels show over the keys area `wheels`, `moduleFill` behind them over (panel x, keys top, 4 U, K); and a
-/// 1 px `background` line across the panel's top edge (inside it).
-pub fn panel_backdrop(painter: &egui::Painter, panel: Rect, wheels: Option<Rect>, cx: &UiCtx) {
-    let (colors, m) = (&cx.theme.colors, cx.m);
-    painter.rect_filled(panel, 0.0, colors.control_fill.to_color32());
-    if let Some(keys) = wheels {
-        let column = keys.with_max_x(keys.left() + m.u(4.0));
-        painter.rect_filled(column, 0.0, colors.module_fill.to_color32());
+/// The bottom keyboard panel's backdrop: the theme `background` over the whole `panel`, then the body image for
+/// `body` over it, chassis-aligned ([`midi_body::image_rect`]). The body's transparent margins show the background,
+/// as in the user's screenshots; the window, holes and slots are alpha in the image itself, so the keys and the
+/// buttons draw over them. When the stored body does not decode, the flat fill is the whole backdrop.
+pub fn panel_backdrop(painter: &egui::Painter, panel: Rect, body: MidiBody, cx: &UiCtx) {
+    painter.rect_filled(panel, 0.0, cx.theme.colors.background.to_color32());
+    if let Some(shape) = midi_body::body_shape(painter.ctx(), midi_body::image_rect(panel, body), body) {
+        painter.add(shape);
     }
-    let line = panel.with_max_y(panel.top() + 1.0 / m.ppp());
-    painter.rect_filled(line, 0.0, colors.background.to_color32());
 }
 
 #[cfg(test)]
@@ -1536,20 +1583,25 @@ mod tests {
     }
 
     #[test]
-    fn black_keys_sit_on_white_key_boundaries() {
+    fn black_keys_sit_off_their_white_key_boundaries_by_degree() {
         let keys = keyboard_keys(1170.0, U, KeyView::default(), 0..=119, None);
         let black: Vec<&KeyboardKey> = keys.iter().filter(|k| k.black).take(5).collect();
         assert_eq!(
             black.iter().map(|k| k.midi).collect::<Vec<_>>(),
             [49, 51, 54, 56, 58]
         );
-        // C# is centred on the C/D boundary, 1.4 U wide.
-        assert_eq!(
-            black[0].x,
-            Rangef::new(2.0 * U - 0.7 * U, 2.0 * U + 0.7 * U)
-        );
-        // F# is centred on the F/G boundary (after C D E F).
-        assert_eq!(black[2].x.center(), 4.0 * 2.0 * U);
+        // The 19-key prototype's offsets, in white keys (W = 2 U): C# −0.055, D# +0.055, F# −0.075, G# 0,
+        // A# +0.075, each 1.4 U wide.
+        let centres: [f32; 5] = [
+            2.0 * U - 0.055 * 2.0 * U,
+            4.0 * U + 0.055 * 2.0 * U,
+            8.0 * U - 0.075 * 2.0 * U,
+            10.0 * U,
+            12.0 * U + 0.075 * 2.0 * U,
+        ];
+        for (k, c) in black.iter().zip(centres) {
+            assert_eq!(k.x, Rangef::new(c - 0.7 * U, c + 0.7 * U), "midi {}", k.midi);
+        }
     }
 
     #[test]
@@ -1572,7 +1624,8 @@ mod tests {
         );
         assert_eq!(c_sharp.top(), 400.0);
         assert!((c_sharp.height() - 0.6 * 140.0).abs() < 1e-3);
-        assert_eq!(c_sharp.center().x, 10.0 + 2.0 * U);
+        // C# sits off the C/D boundary by −0.055 white keys.
+        assert_eq!(c_sharp.center().x, 10.0 + 2.0 * U - 0.055 * 2.0 * U);
     }
 
     #[test]
@@ -1620,36 +1673,42 @@ mod tests {
         assert_eq!(w.label, Rect::from_x_y_ranges(0.0..=170.0, 600.0..=991.5));
         // D's separators meet C's: one 2 px line between them.
         assert_eq!(white_px(d.x, y, u).seps[0], w.seps[1]);
-        // C#: x = trunc(170 − 59.5) = 110, w = trunc(229.5) − 110 = 119; h = trunc(600 + 0.6·400) − 600 = 240.
+        // C#: centre 170 − 0.055·170 = 160.65; x = trunc(160.65 − 59.5) = 101, w = trunc(220.15) − 101 = 119;
+        // h = trunc(600 + 0.6·400) − 600 = 240.
         let b = black_px(c_sharp.x, y, u, 0.0);
-        assert_eq!(b.body, Rect::from_x_y_ranges(110.0..=229.0, 600.0..=840.0));
+        assert_eq!(b.body, Rect::from_x_y_ranges(101.0..=220.0, 600.0..=840.0));
         // At rest t = trunc(600 + 240 − 1 − 8.5) − 600 = 230: a 10 px lip in colour A, 1 px borders above it.
         assert_eq!(
             b.border,
-            Rect::from_x_y_ranges(110.0..=229.0, 600.0..=830.0)
+            Rect::from_x_y_ranges(101.0..=220.0, 600.0..=830.0)
         );
-        assert_eq!(b.inner, Rect::from_x_y_ranges(111.0..=228.0, 600.0..=830.0));
-        assert_eq!(b.label, Rect::from_x_y_ranges(111.0..=228.0, 600.0..=821.5));
+        assert_eq!(b.inner, Rect::from_x_y_ranges(102.0..=219.0, 600.0..=830.0));
+        assert_eq!(b.label, Rect::from_x_y_ranges(102.0..=219.0, 600.0..=821.5));
         // Fully pressed, the lip shrinks by 0.08 U: t = trunc(830.5 + 6.8) − 600 = 237.
         assert_eq!(black_px(c_sharp.x, y, u, 1.0).border.bottom(), 837.0);
     }
 
     #[test]
-    fn black_keys_are_0_7_w_centred_on_their_boundary_truncated_with_no_per_key_offsets() {
+    fn black_keys_are_0_7_w_offset_from_their_boundary_by_degree_truncated() {
         let u = 85.0;
         let keys = keyboard_keys(3120.0, u, KeyView::default(), 0..=119, None);
         let y = Rangef::new(0.0, 400.0);
-        // C# D# | F# G# A#: boundaries at 1, 2, 4, 5 and 6 white keys (170 px each).
+        // C# D# | F# G# A#: boundaries at 1, 2, 4, 5 and 6 white keys (170 px each), off them by −0.055, +0.055,
+        // −0.075, 0 and +0.075 white keys (−9.35, +9.35, −12.75, 0, +12.75 px).
         let blacks: Vec<Rect> = (keys.iter().filter(|k| k.black).take(5))
             .map(|k| black_px(k.x, y, u, 0.0).body)
             .collect();
-        for (body, b) in blacks.iter().zip([170.0, 340.0, 680.0, 850.0, 1020.0]) {
+        for (body, b) in blacks
+            .iter()
+            .zip([160.65, 349.35, 667.25, 850.0, 1032.75])
+        {
             let b: f32 = b;
             assert_eq!(body.left(), (b - 59.5).trunc(), "{b}");
             assert_eq!(body.right(), (b + 59.5).trunc(), "{b}");
             assert_eq!((body.top(), body.bottom()), (0.0, 240.0));
         }
-        // A fractional row: the edges truncate. U = 32 at a white key of 1.37 U: b = 43.84, 0.35 W = 15.344.
+        // A fractional row: the edges truncate. U = 32 at a white key of 1.37 U: b = 43.84, 0.35 W = 15.344;
+        // C# sits off it by −0.055 W = −2.41, so its centre is 41.43.
         let keys = keyboard_keys(
             1000.0,
             32.0,
@@ -1661,7 +1720,7 @@ mod tests {
             None,
         );
         let b = black_px(keys[1].x, Rangef::new(10.5, 145.5), 32.0, 0.0);
-        assert_eq!((b.body.left(), b.body.right()), (28.0, 59.0));
+        assert_eq!((b.body.left(), b.body.right()), (26.0, 56.0));
         assert_eq!((b.body.top(), b.body.bottom()), (10.0, 91.0));
     }
 
@@ -2007,8 +2066,9 @@ mod tests {
 
     #[test]
     fn an_out_of_range_black_key_draws_its_upper_part_only_while_its_note_sounds() {
-        // D major: D# (51; 105 … 150 × 405 … 486) is out of the scale. Fading at p = 0.5 after its note ended (T = 0)
-        // it is one fill; while its note sounds (T > 0) it has its `background` borders and its lip too.
+        // D major: D# (51; 109 … 154 × 405 … 486) is out of the scale. Fading at p = 0.5 after its note ended (T = 0)
+        // it is one fill; while its note sounds (T > 0) it has its `background` borders and its lip too. The points
+        // sit in the keys' 1 px left border strips, inside the border but outside the inner fill.
         let colors = theme_by_id(0).colors;
         let bg = colors.background.to_color32();
         let d_major = KeyInput {
@@ -2017,21 +2077,24 @@ mod tests {
         };
         let fading = colors.black_key_disabled.to_color32();
         let fading = fading.lerp_to_gamma(Color32::WHITE, 0.5);
-        let border = pos2(105.5, 420.0);
+        let border = pos2(109.5, 420.0);
         assert_eq!(top_fill(&painted(d_major, 0.5, 0), border), Some(fading));
         assert_eq!(top_fill(&painted(d_major, 0.5, 1 << 51), border), Some(bg));
         // In range, it is always drawn: C# (49) at rest.
         assert_eq!(
-            top_fill(&painted(d_major, 0.0, 0), pos2(41.5, 420.0)),
+            top_fill(&painted(d_major, 0.0, 0), pos2(38.5, 420.0)),
             Some(bg)
         );
     }
 
     #[test]
-    fn the_panel_is_control_fill_under_a_1_px_background_line_with_module_fill_behind_the_wheels() {
+    fn the_panel_is_the_background_with_the_body_image_over_it() {
+        // The backdrop is the theme background over the whole panel, with the body image over it, chassis-aligned:
+        // the body's transparent margins show the background, and its window, holes and slots are alpha in the
+        // image itself. The image is a mesh (epaint's `Shape::image`).
         let colors = theme_by_id(0).colors;
         let panel = Rect::from_min_max(pos2(0.0, 380.0), pos2(1170.0, 540.0));
-        for (ppp, wheels) in [(1.0, false), (2.0, true)] {
+        for (ppp, body) in [(1.0, MidiBody::Black), (2.0, MidiBody::White)] {
             let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
             let theme = theme_by_id(0);
             let cx = UiCtx {
@@ -2043,30 +2106,32 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ctx, |ui| {
-                        let keys = panel.with_min_y(380.0 + m.u(1.75));
-                        panel_backdrop(ui.painter(), panel, wheels.then_some(keys), &cx)
+                        panel_backdrop(ui.painter(), panel, body, &cx)
                     });
             });
             // (The egui panel paints a transparent rect of its own.)
             let shapes: Vec<egui::Shape> = (out.shapes.into_iter().map(|s| s.shape))
                 .filter(|s| !matches!(s, egui::Shape::Rect(r) if r.fill == Color32::TRANSPARENT))
                 .collect();
-            let px = 1.0 / ppp;
-            let column = Rect::from_min_max(pos2(0.0, 380.0 + m.u(1.75)), pos2(m.u(4.0), 540.0));
-            let mut want = vec![(panel, colors.control_fill)];
-            if wheels {
-                want.push((column, colors.module_fill));
-            }
-            want.push((panel.with_max_y(380.0 + px), colors.background));
-            let got: Vec<(Rect, Color32)> = (shapes.iter())
+            let rects: Vec<(Rect, Color32)> = (shapes.iter())
                 .filter_map(|s| match s {
                     egui::Shape::Rect(r) => Some((r.rect, r.fill)),
                     _ => None,
                 })
                 .collect();
-            let want: Vec<(Rect, Color32)> =
-                want.into_iter().map(|(r, c)| (r, c.to_color32())).collect();
-            assert_eq!(got, want, "ppp {ppp}");
+            assert_eq!(rects, vec![(panel, colors.background.to_color32())], "ppp {ppp}");
+            let meshes: Vec<&egui::Mesh> = (shapes.iter())
+                .filter_map(|s| match s {
+                    egui::Shape::Mesh(mesh) => Some(mesh.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(meshes.len(), 1, "ppp {ppp}");
+            assert_eq!(
+                meshes[0].calc_bounds(),
+                midi_body::image_rect(panel, body),
+                "ppp {ppp}"
+            );
         }
     }
 }

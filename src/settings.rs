@@ -235,10 +235,14 @@ pub struct Settings {
     /// the tap toggle opens the panel to again. 5 U by default. A load without it takes the former `recentKbdSize`.
     #[serde(rename = "recentKbdSizeCells")]
     pub recent_kbd_size: f32,
-    /// The keyboard panel's `showWheels`: the strip's icon 12 shows the pitch and mod wheels left of the keys. Off by
-    /// default, and the strip's `Reset` turns it off.
-    #[serde(rename = "showWheels")]
-    pub show_wheels: bool,
+    /// The MIDI panel's `midiBody`: the body image the panel is built on, 0 black, 1 white. Black by default;
+    /// anything else loads as black ([`crate::ui::midi_body::MidiBody::from_id`]).
+    #[serde(rename = "midiBody")]
+    pub midi_body: u8,
+    /// The keyboard panel's `keyWidth`, in U: the width of one white key. 0 is auto — the window's width fits 19
+    /// white keys — and a set width is clamped to the app's 1..=8 U by the panel.
+    #[serde(rename = "keyWidth")]
+    pub key_width: f32,
     /// The keyboard panel's `keyboardKind` (global, not the song's): the `Keyboard` choice, 0 `Classic`, 1 `Scale`,
     /// 2 `Chords`, 3 `Strum`.
     #[serde(rename = "keyboardKind")]
@@ -422,7 +426,8 @@ impl Default for Settings {
             show_two_rows: false,
             preferred_kbd_size: crate::ui::keyboard_settings::PANEL_H,
             recent_kbd_size: crate::ui::keyboard_settings::PANEL_H,
-            show_wheels: false,
+            midi_body: 0,
+            key_width: 0.0,
             keyboard_kind: 0,
             demo_songs_version: 0,
             whats_new_seen: String::new(),
@@ -526,6 +531,13 @@ impl Settings {
             if !(h.is_finite() && *h >= 0.0) {
                 *h = default;
             }
+        }
+        // A body choice must be a body; a key width must be auto or within the app's 1..=8 U.
+        if s.midi_body > 1 {
+            s.midi_body = d.midi_body;
+        }
+        if !(s.key_width == 0.0 || (1.0..=8.0).contains(&s.key_width)) {
+            s.key_width = d.key_width;
         }
         // A hand-moved control's place must be a number of U; a corrupt one opens at its default.
         for (shift, default) in [
@@ -882,7 +894,8 @@ mod tests {
             show_two_rows: !d.show_two_rows,
             preferred_kbd_size: 7.5,
             recent_kbd_size: 9.25,
-            show_wheels: !d.show_wheels,
+            midi_body: 1,
+            key_width: 3.25,
             keyboard_kind: 3,
             demo_songs_version: 2,
             whats_new_seen: "5.0".into(),
@@ -956,7 +969,8 @@ mod tests {
         assert_eq!(d.preferred_kbd_size, 5.0);
         // Both panel sizes default to 5 U.
         assert_eq!(d.recent_kbd_size, 5.0);
-        assert!(!d.show_wheels);
+        // The black body, and the key width auto.
+        assert_eq!((d.midi_body, d.key_width), (0, 0.0));
         assert_eq!(
             (d.keyboard_kind, d.keyboard_kind()),
             (0, KeyboardMode::Classic)

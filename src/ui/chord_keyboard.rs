@@ -31,8 +31,6 @@ pub const CHORD_CELLS: usize = 6;
 pub const STRUM_CELLS: usize = 12;
 /// The cell column's least height, in U.
 const COLUMN_MIN: f32 = 6.0;
-/// How far the wheels' column moves the strips in, in U (the `showWheels` setting alone decides it).
-const WHEELS_W: f32 = 4.0;
 /// The root-position dot's radius, in U, and the Chords cell it marks (4th from the top).
 const DOT_R: f32 = 1.0 / 8.0;
 const ROOT_CELL: usize = 3;
@@ -57,11 +55,10 @@ pub const EXTENSION_NAMES: [(i32, &str); 7] = [
     (18, "#11"),
 ];
 
-/// The chord keyboard's rect in the keys area `keys`: 4 U in while the `showWheels` setting is on, whether or not the
-/// wheels show.
-pub fn chord_rect(keys: Rect, wheels_setting: bool, m: &Metrics) -> Rect {
-    let x = if wheels_setting { m.u(WHEELS_W) } else { 0.0 };
-    keys.with_min_x(keys.left() + x)
+/// The chord keyboard's rect in the keys area `keys`: the rect as it is — the body's window has no wheels column
+/// (the faders live in the body's own slots, outside the window).
+pub fn chord_rect(keys: Rect, _m: &Metrics) -> Rect {
+    keys
 }
 
 /// The eight strips of `rect`, equal and with no spacing, left to right.
@@ -698,10 +695,9 @@ mod tests {
                 )]
             );
         }
-        // The wheels setting alone moves the strips 4 U in.
+        // The chord keyboard takes the keys area as it is: no wheels column moves the strips in.
         let m = metrics(1.0);
-        assert_eq!(chord_rect(RECT, true, &m).left(), 4.0 * U);
-        assert_eq!(chord_rect(RECT, false, &m), RECT);
+        assert_eq!(chord_rect(RECT, &m), RECT);
     }
 
     #[test]

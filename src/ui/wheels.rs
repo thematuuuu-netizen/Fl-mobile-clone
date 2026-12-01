@@ -1,11 +1,13 @@
-//! The pitch and mod wheels left of the keys (placed by [`crate::ui::keyboard_settings::wheel_rects`]).
+//! The pitch and mod faders in the body's slots (placed by [`crate::ui::midi_body::slot_rects`]).
 //!
-//! Each is the generic vertical slider under its label line, `MOD` or `PITCH` in `text`, with the slider's drag law and
-//! the double-tap reset. They show the current channel's values and report their moves; the app applies them
-//! ([`Wheels`]): PITCH is channel param 4, the pitch wheel, and MOD param 8, MIDI CC 1.
+//! Each is a skeuomorphic vertical fader ([`crate::ui::widgets::v_fader`]) under its label line, `MOD` or `PITCH` in
+//! `text`, with the fader's drag law and the double-tap reset — no glass, no groove of its own (the body's slot is
+//! the background). They show the current channel's values and report their moves; the app applies them
+//! ([`Wheels`]): PITCH is channel param 4, the pitch wheel, and MOD param 8, MIDI CC 1. There is no toggle for them:
+//! the body image always shows the slots, so a toggle would be a bug.
 //!
-//! - The label line is the slider's own 0.75 U strip, painted in `text` (the slider draws the track and thumb in the
-//!   channel colour).
+//! - The label line is the fader's own 0.75 U strip, painted in `text` (the fader draws the fill line and the knob
+//!   in the channel colour).
 //! - A long press opens only `Reset`: the CC link items stay disabled for the channel's own MIDI CC params, so they are
 //!   left out (the CTRL menu still has `Add automation track`).
 //! - Without a channel to play (the master alone), they are disabled, as the keys are.
@@ -14,7 +16,7 @@ use eframe::egui::{Align2, Color32, Id, Rect, Ui};
 
 use crate::metrics::FontSize;
 use crate::ui::UiCtx;
-use crate::ui::widgets::{Control, ParamMenu, v_slider};
+use crate::ui::widgets::{Control, ParamMenu, v_fader};
 
 /// The channel params the wheels drive: the pitch wheel and MIDI CC 1.
 pub const PITCH: i32 = 4;
@@ -61,7 +63,7 @@ pub fn wheels(
             disabled: !enabled,
             ..Control::new(Id::new(("wheel", name)), body, "", channel, default)
         };
-        let response = v_slider(ui, cx, &control, &mut v, |_| String::new());
+        let response = v_fader(ui, cx, &control, &mut v, |_| String::new());
         if enabled && response.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed())
         {
             out.pressed = Some(param);
@@ -208,5 +210,38 @@ mod tests {
             });
         }
         assert_eq!(out, Wheels::default());
+    }
+
+    #[test]
+    fn the_fader_knobs_are_rectangular_caps_not_glass_discs() {
+        // The knobs are gunmetal caps (a gradient mesh over a rectangular cap), not the glass slider's discs: no
+        // circles are painted at all. Each cap is 0.85 of its body wide and 1 U tall, centred on its value: MOD
+        // (0.0) at the track's bottom, PITCH (0.5) at its middle. The rects are 64 wide, 160 tall, the label 24,
+        // the track inset 16 from the body's ends (U = 32).
+        let mut rig = Offscreen::new();
+        let shapes = rig.frame(vec![], &mut |ui, cx| {
+            wheels(ui, cx, rects(), Color32::RED, [0.0, 0.5], true);
+        });
+        assert!(
+            !shapes.iter().any(|s| matches!(s.shape, Shape::Circle(_))),
+            "no glass discs"
+        );
+        let caps: Vec<Rect> = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Mesh(mesh) => Some(mesh.calc_bounds()),
+                _ => None,
+            })
+            .collect();
+        // One mesh per cap: the cap's vertical gradient.
+        assert_eq!(caps.len(), 2, "{caps:?}");
+        let near = |a: Rect, b: Rect| {
+            (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01
+        };
+        let cap = |cx: f32, cy: f32| {
+            Rect::from_center_size(pos2(cx, cy), vec2(0.85 * 64.0, 32.0))
+        };
+        assert!(caps.iter().any(|&r| near(r, cap(32.0, 508.0))), "{caps:?}");
+        assert!(caps.iter().any(|&r| near(r, cap(96.0, 456.0))), "{caps:?}");
     }
 }

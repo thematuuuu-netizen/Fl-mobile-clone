@@ -158,10 +158,10 @@ fn turning_preview_on_or_off_silences_a_held_chord_typed_or_midi_key_too() {
     // dark, and the key's release later sends nothing: a chord cell's (and its finger's slide onto another cell), the
     // chord editor's button's, a typed key's and a MIDI key's.
     use egui::TouchPhase::{End, Move, Start};
-    let cell = pos2(1170.0 / 16.0, KEYS_TOP + 18.0);
-    // The strip's second cell, and the editor's `7` in the band above the strips (5 U panel: 0.75 U).
+    let cell = CHORD_CELL;
+    // The strip's second cell, and the editor's `7` in the band above the strips (the window's top + 0.4 U).
     let next_cell = cell + vec2(0.0, U);
-    let seventh = pos2(1.5 * 1170.0 / 7.0, KEYS_TOP + 0.4 * U);
+    let seventh = pos2(401.7, WINDOW_TOP + 0.4 * U);
     let touch = |phase, pos| {
         vec![egui::Event::Touch {
             device_id: egui::TouchDeviceId(1),
@@ -235,8 +235,8 @@ fn turning_preview_on_or_off_silences_a_held_chord_typed_or_midi_key_too() {
     rig.rec.0.borrow_mut().tick = 600;
     rig.frame(vec![]);
     rig.frame(e4(Start));
-    assert!(rig.take().contains(&"NoteOn 2 52 108".to_string()));
-    rig.click(pos2(585.0 - 2.0 * 1.75 * U, BAR_Y));
+    assert!(rig.take().contains(&"NoteOn 2 52 20".to_string()));
+    rig.click(pos2(461.2, 430.7));
     assert!(rig.app.main_screen.armed);
     rig.frame(vec![]);
     assert_eq!(rig.app.preview, None);
@@ -420,7 +420,7 @@ fn turning_preview_on_silences_the_held_note_and_sends_the_clip_alone_from_its_s
     let mut rig = Rig::previewable();
     // A note the keyboard holds.
     rig.frame(e4(Start));
-    assert_eq!(rig.take(), ["NoteOn 2 52 108"]);
+    assert_eq!(rig.take(), ["NoteOn 2 52 20"]);
     // Stopped at tick 0, outside [512, 1024): the playhead jumps to 512. The handover's all notes off on every channel
     // silences the key: no note-off of its own, and the finger still on it plays nothing more.
     rig.preview();
@@ -444,7 +444,7 @@ fn turning_preview_on_silences_the_held_note_and_sends_the_clip_alone_from_its_s
     assert_eq!(clips(&rig.app.song), [0, 1, 2]);
     // Off, with the key held again: the whole song again, the key silenced and dark the same way.
     rig.frame(e4(Start));
-    assert_eq!(rig.take(), ["NoteOn 2 52 108"]);
+    assert_eq!(rig.take(), ["NoteOn 2 52 20"]);
     rig.preview();
     assert_eq!(rig.take(), ["ReplaceSong adopting silencing 0,1,2"]);
     assert_eq!(rig.app.solo(), None);

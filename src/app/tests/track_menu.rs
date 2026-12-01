@@ -708,7 +708,7 @@ fn a_deleted_channel_takes_its_own_state_and_held_note_with_it() {
     keep_state_of(&mut rig, 3);
     // A key held on channel 3. Preview, set by hand, sends its loop.
     rig.press(E4);
-    assert_eq!(rig.take(), ["SetLoop 0 512", "NoteOn 3 52 108"]);
+    assert_eq!(rig.take(), ["SetLoop 0 512", "NoteOn 3 52 20"]);
     rig.app.delete_channel(3, 0);
     // The note stops in the engine it sounds in, before the rebuild.
     assert_eq!(rig.take(), ["NoteOff 3 52", "ReplaceSong adopting"]);
@@ -1472,7 +1472,7 @@ fn a_moved_channel_takes_what_is_kept_for_it_and_its_held_note_cannot_stick() {
     keep_state_of(&mut rig, 3);
     let before = state(&rig);
     rig.press(E4);
-    assert_eq!(rig.take(), ["SetLoop 0 512", "NoteOn 3 52 108"]);
+    assert_eq!(rig.take(), ["SetLoop 0 512", "NoteOn 3 52 20"]);
     // The drop's edit: MiniSynth 2 below the master.
     rig.app.set_playlist(&[0, 3, 1, 2], 0);
     assert_eq!(

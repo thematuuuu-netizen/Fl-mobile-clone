@@ -13,13 +13,10 @@ use crate::ui::keyboard_settings::{
 };
 use crate::ui::rack::PresetTarget;
 
-/// What the panel keeps between frames: the values that are not the song's (keyboard mode, wheels, two rows).
+/// What the panel keeps between frames: the values that are not the song's (keyboard mode, key width, two rows).
 pub type State = KeyboardSettings;
 
-/// The keys area turning two rows on makes room for, in U.
-const TWO_ROWS_KEYS: f32 = 4.25;
-
-/// Draws the strip under the transport bar, above the keys; the transport's icon 48 closes it again. It shows
+/// Draws the strip floating over the window's top; the transport's icon 48 closes it again. It shows
 /// the song's key lock, and a key or scale the user picks (or `Reset`) is a param edit: an undo step, with no
 /// rebuild, as the key lock changes no audio. A stored scale with no picker entry shows as `Chromatic` and stays
 /// stored until the user picks another. Two rows are the app setting `showTwoRows` ([`apply`]). Escape closes it, once
@@ -34,7 +31,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
         .unwrap_or(0);
     state.scale = scale_from_stored(song.key_scale);
     state.two_rows = app.settings.show_two_rows;
-    state.wheels = app.settings.show_wheels;
+    state.key_width = app.settings.key_width;
     state.mode = app.settings.keyboard_kind();
     state.notes = notes_channel(song, *app.selected);
     state.drums = super::drum_editor::pads_channel(song, *app.selected).is_some();
@@ -47,11 +44,14 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
     match action? {
         A::ChordSet(item) => return chord_set_item(item, app),
         action => {
-            // Two rows on raise the panel to the bar, 4.25 U and the open strip, within M.
+            // Two rows on raise the panel to show the window (both rows live in it), within the greatest height.
             let (r, m) = (&app.regions, app.cx.m);
-            let full = crate::ui::panel_resize::full(r.screen.height(), r.transport.height(), m);
-            let two_rows =
-                (r.transport.height() + m.u(TWO_ROWS_KEYS) + r.strip.height()).min(full) / m.u(1.0);
+            let body = crate::ui::midi_body::MidiBody::from_id(app.settings.midi_body);
+            let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
+            let (_, max) = crate::ui::panel_resize::limits(r.screen);
+            let two_rows = (crate::ui::midi_body::window_rect(panel, body).bottom() - panel.top())
+                .min(max)
+                / m.u(1.0);
             if apply(action, state, &mut *app.song, app.settings, two_rows) {
                 app.param_edited();
             }
@@ -153,8 +153,8 @@ fn reload_default(song: &mut Song) {
 
 /// Applies the strip's `action` (`state` already holds it) to the song and the app settings; whether the song changed,
 /// an undo step.
-/// - The key and the scale are the song's key lock; `Reset` sets both back and turns two rows off (with the wheels and
-///   key-lock), and resets `KEYB`'s chords: the default set by the project scale, `Octave` 0, `Timing` 0, `Velocity`
+/// - The key and the scale are the song's key lock; `Reset` sets both back and turns two rows off (with the key width
+///   and key-lock), and resets `KEYB`'s chords: the default set by the project scale, `Octave` 0, `Timing` 0, `Velocity`
 ///   0.5, `Hold` off.
 /// - Two rows on raises the panel's preferred height to `two_rows` U if lower; off leaves it.
 /// - `Lock` is the pads' lock, `lockpads`.
@@ -177,7 +177,7 @@ fn apply(
             k.set_state = SET_DEFAULT;
             song.set_key_scale(scale_to_stored(state.scale));
             settings.show_two_rows = false;
-            settings.show_wheels = false;
+            settings.key_width = 0.0;
             settings.keyboard_kind = KeyboardMode::Classic as u8;
         }
         A::TwoRows(on) => {
@@ -205,8 +205,8 @@ fn apply(
         A::Timing(ms) => song.file.keyboard.timing = ms,
         A::Hold(on) => song.file.keyboard.hold = on,
         A::ChordSet(_) => return false,
-        A::Wheels(on) => {
-            settings.show_wheels = on;
+        A::KeyWidth(w) => {
+            settings.key_width = w;
             return false;
         }
         A::Mode(mode) => {
@@ -253,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_turns_two_rows_and_the_wheels_off_with_key_lock() {
+    fn reset_turns_two_rows_and_the_key_width_off_with_key_lock() {
         let mut song = Song {
             key_root: 2,
             key_scale: scale_to_stored(17),
@@ -261,7 +261,7 @@ mod tests {
         };
         let mut settings = Settings {
             show_two_rows: true,
-            show_wheels: true,
+            key_width: 3.25,
             preferred_kbd_size: 6.0,
             ..Settings::default()
         };
@@ -277,31 +277,31 @@ mod tests {
             (song.key_root, song.key_scale),
             (0, scale_to_stored(CHROMATIC))
         );
-        assert!(!settings.show_two_rows && !settings.show_wheels);
+        assert!(!settings.show_two_rows && settings.key_width == 0.0);
         // The panel keeps its height.
         assert_eq!(settings.preferred_kbd_size, 6.0);
     }
 
     #[test]
-    fn the_wheels_toggle_is_the_show_wheels_setting_and_no_song_edit() {
+    fn the_key_width_knob_is_the_key_width_setting_and_no_song_edit() {
         let (mut song, mut settings) = (Song::default(), Settings::default());
         let state = State::default();
         assert!(!apply(
-            A::Wheels(true),
+            A::KeyWidth(3.25),
             &state,
             &mut song,
             &mut settings,
             6.0
         ));
-        assert!(settings.show_wheels);
+        assert_eq!(settings.key_width, 3.25);
         assert!(!apply(
-            A::Wheels(false),
+            A::KeyWidth(0.0),
             &state,
             &mut song,
             &mut settings,
             6.0
         ));
-        assert!(!settings.show_wheels);
+        assert_eq!(settings.key_width, 0.0);
         assert_eq!(song, Song::default());
     }
 

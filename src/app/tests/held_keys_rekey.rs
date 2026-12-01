@@ -37,7 +37,7 @@ fn apply(rig: &mut Rig, m: Move) {
 }
 
 /// The chord keyboard's top cell of strip 0 on the default 5 U panel.
-const CELL: Pos2 = pos2(1170.0 / 16.0, KEYS_TOP + 18.0);
+const CELL: Pos2 = CHORD_CELL;
 
 /// The keys the commands `log` turn on or off (`on`), on the channel each names.
 fn notes(log: &[String], on: bool) -> Vec<(usize, u8)> {

@@ -32,7 +32,6 @@ use crate::ui::piano_roll::{PianoRoll, PianoRollAction};
 use crate::ui::preview::{self, ClipKey};
 use crate::ui::sample_row::{self, RowAction};
 use crate::ui::split;
-use crate::ui::transport_extras::Load;
 use crate::ui::views::main_menu::{QUIT_TAG, quit_question};
 use crate::ui::views::{self, AppCtx, Nav, Navigation, Overlay, Slots, SongEdit, View};
 use crate::ui::{panel_resize, wheels};
@@ -1420,7 +1419,7 @@ impl HoneydewApp {
         }
     }
 
-    /// The current channel's MOD and PITCH values, which the wheels show.
+    /// The current channel's MOD and PITCH values, which the faders show.
     fn wheel_values(&self) -> [f32; 2] {
         let ch = self.song.channels.get(self.selected_channel);
         let pitch = ch.map_or(0.5, |c| c.params.pitch_bend());
@@ -1810,6 +1809,9 @@ impl HoneydewApp {
             song_beats: song_end_beats(&self.song),
             underruns: live.map_or(0, |s| s.underruns),
         };
+        // The RAM readout is polled here, once a second, for the performance monitor's `App memory` (the transport
+        // no longer draws the CPU/RAM meters, so the poll moved out of it).
+        self.main_screen.poll_ram(self.now);
         let memory = self.main_screen.ram_text();
         let memory = if memory.is_empty() || memory.starts_with("--") {
             "-".to_owned()
@@ -1823,10 +1825,6 @@ impl HoneydewApp {
         let (plugin_lock_misses, recovered_waits) = crate::plugins::lock_stats();
         p.set_plugin_lock_stats(plugin_lock_misses, recovered_waits);
         p.app_memory = memory;
-        self.main_screen.meter = Load {
-            peak: p.peak,
-            smoothed: p.smoothed,
-        };
         let page = (self.nav.overlays.iter())
             .any(|o| matches!(o, Overlay::MainMenu(views::MenuTab::Project)));
         if page && p.moving() {
@@ -1965,17 +1963,18 @@ impl HoneydewApp {
 }
 
 /// Opens the rack preset picker for a new Rack channel, at the end or at `at` (`Insert Channel`).
-/// The panel's sizes after the `toggleKeyboardPanel` shortcut on a screen `screen_h` points tall, the collapsed height
+/// The panel's sizes after the `toggleKeyboardPanel` shortcut on the screen `screen`, the collapsed height
 /// `c`: the tap toggle's height ([`panel_resize::toggled`], through the release snap), also the recent height when it
-/// is over the bar alone.
-fn toggle_snapped(settings: &Settings, c: f32, screen_h: f32, m: &Metrics) -> panel_resize::Sizes {
+/// is over the panel's minimum.
+fn toggle_snapped(settings: &Settings, c: f32, screen: egui::Rect, m: &Metrics) -> panel_resize::Sizes {
     let u = m.u(1.0);
     let (preferred, recent) = (
         settings.preferred_kbd_size * u,
         settings.recent_kbd_size * u,
     );
-    let h = panel_resize::toggled(preferred, recent, c, screen_h, m);
-    panel_resize::Sizes::settled(h, c)
+    let limits = panel_resize::limits(screen);
+    let h = panel_resize::toggled(preferred, recent, limits, c, m);
+    panel_resize::Sizes::settled(h, limits.0)
 }
 
 fn rack_channel_picker(at: Option<usize>) -> Nav {
@@ -2266,7 +2265,6 @@ impl HoneydewApp {
         let wheels = self.wheel_values();
         // The chord keyboard's set, transposed to the key, for the frame.
         let chord_set = views::keyboard_settings::chord_set(&self.song);
-        let scale_name = crate::ui::main_screen::scale_name(&self.song);
         let strip_n = crate::ui::keyboard_settings::strip_controls(
             views::keyboard_settings::notes_channel(&self.song, self.selected_channel),
             views::drum_editor::pads_channel(&self.song, self.selected_channel).is_some(),
@@ -2284,7 +2282,7 @@ impl HoneydewApp {
                 let covered = self.nav.overlays.iter().any(over);
                 let grabbed = self
                     .main_screen
-                    .grab(ui, &metrics, covered, screen.height());
+                    .grab(ui, &metrics, covered, screen);
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
@@ -2303,8 +2301,12 @@ impl HoneydewApp {
                     ui.ctx().request_repaint();
                 }
                 regions = regions.with_rack(open, &metrics);
-                // The keyboard settings strip takes its height off the top of the keys.
-                regions = regions.with_strip(strip, &metrics);
+                // The keyboard settings strip floats over the window's top (it never takes the keys' room).
+                regions = regions.with_strip(
+                    strip,
+                    crate::ui::midi_body::MidiBody::from_id(self.settings.midi_body),
+                    &metrics,
+                );
                 let input = ScreenInput {
                     view: self.nav.view,
                     tracks: &tracks,
@@ -2315,7 +2317,6 @@ impl HoneydewApp {
                     history: (self.history.can_undo(), self.history.can_redo()),
                     preview: self.preview,
                     can_preview: false,
-                    scale_name: scale_name.as_deref(),
                     sample_row: None,
                     pads: false,
                     keyboard: key_input,
@@ -3030,28 +3031,42 @@ mod tests {
         (x * 1000.0).round() / 1000.0
     }
     /// The bottom panel at its default height ([`PANEL_H`] U): its top (the content area's bottom), the transport bar's
-    /// centre line under it, and the keys' top under the 1.75 U bar (y 380, 408, 436); the keys run to the screen's
-    /// bottom, 540. Checked against the layout by `the_rigs_panel_constants_are_the_layouts`.
+    /// centre line under it, and the keyboard band under the bar (y 380, 408, 436). Checked against the layout by
+    /// `the_rigs_panel_constants_are_the_layouts`.
     const PANEL_TOP: f32 = 540.0 - PANEL_H * U;
     const BAR_Y: f32 = PANEL_TOP + TRANSPORT_H * U / 2.0;
     const KEYS_TOP: f32 = PANEL_TOP + TRANSPORT_H * U;
-    /// E4 and F4, low on their white keys, 115/135 of the keys' height down: velocity 108 (MIDI).
-    const LOW: f32 = KEYS_TOP + 115.0 / 135.0 * (540.0 - KEYS_TOP);
-    const E4: Pos2 = pos2(5.0 * U, LOW);
-    const F4: Pos2 = pos2(7.0 * U, LOW);
+    /// The body's window at the default panel (the black body, 1170 points wide): its top, 492.1, and its height,
+    /// 254.4 — the keys run from there to below the screen, so only the top 48 points are on screen. The window is
+    /// 905.3 points wide, so a white key is 47.6 points and middle C is centred at 660.3.
+    const WINDOW_TOP: f32 = 492.1;
+    /// E4 and F4, low on their white keys in the window: E4 five white keys left of middle C, F4 four. Low on the
+    /// key, 40 points below the window's top: velocity 20 (MIDI) — the keys run below the screen, so a harder press
+    /// is not reachable on screen at the default panel.
+    const LOW: f32 = WINDOW_TOP + 40.0;
+    const E4: Pos2 = pos2(422.1, LOW);
+    const F4: Pos2 = pos2(469.7, LOW);
+    /// The chord keyboard's top cell of strip 0 at the default 5 U panel: strip 0's centre (264.3) and the top
+    /// cell's centre (the window's top + 18).
+    const CHORD_CELL: Pos2 = pos2(264.3, WINDOW_TOP + 18.0);
     /// In the transport bar, between its left buttons and REC: a click there only starts the audio, held past a tap
     /// ([`Rig::click`]; a tap there toggles the panel). (The ruler is no place for it: a tap there sets the playhead.)
     const OUTSIDE: Pos2 = pos2(300.0, BAR_Y);
-    /// Centres of the play button and the REV button.
-    const PLAY: Pos2 = pos2(585.0, BAR_Y);
-    const REV: Pos2 = pos2(585.0 - 1.75 * U, BAR_Y);
+    /// The holes' centre line at the default panel (the black body): the holes are 34.1 points across, centred at
+    /// 430.7. The play button and the REV button are the PLAY and REWIND holes.
+    const HOLE_Y: f32 = 430.7;
+    const PLAY: Pos2 = pos2(591.8, HOLE_Y);
+    const REV: Pos2 = pos2(526.5, HOLE_Y);
 
-    /// The centre of drum pad `index` in the keys area, where a current Drums channel has its pads (in their rect,
-    /// 0.35 U under the keys' top).
+    /// The centre of drum pad `index` in the window, where a current Drums channel has its pads (in their rect,
+    /// 0.35 U under the window's top).
     fn pad_centre(index: usize) -> Pos2 {
-        let band = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        let area = crate::ui::keyboard_settings::pads_rect(band, &m);
+        let r = Regions::new(
+            egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0)),
+            &m,
+        );
+        let area = crate::ui::keyboard_settings::pads_rect(r.window, &m);
         crate::ui::drums::pad_grid(area, 1170.0, U).centres[index]
     }
 
@@ -3069,7 +3084,12 @@ mod tests {
             (PANEL_TOP, BAR_Y)
         );
         assert_eq!((r.keyboard.top(), r.keyboard.bottom()), (KEYS_TOP, 540.0));
-        assert_eq!(PLAY, r.transport.center());
+        // The keys live in the body's window, not the keyboard band: the window's top is the keys' top.
+        assert_eq!(r.window.top(), WINDOW_TOP);
+        let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
+        let body = crate::ui::midi_body::MidiBody::Black;
+        assert_eq!(PLAY, crate::ui::midi_body::hole_rects(panel, body)[4].center());
+        assert_eq!(REV, crate::ui::midi_body::hole_rects(panel, body)[3].center());
     }
 
     fn button_event(pos: Pos2, pressed: bool) -> egui::Event {
@@ -3425,7 +3445,7 @@ mod tests {
         assert_eq!(rig.opens, 1);
         let all = std::mem::take(&mut rig.rec.0.borrow_mut().all);
         let lane = all.iter().position(|c| c == "LiveLane 1 false");
-        let key = all.iter().position(|c| c == "NoteOn 1 52 108");
+        let key = all.iter().position(|c| c == "NoteOn 1 52 20");
         assert!(lane.is_some() && key.is_some() && lane < key, "{all:?}");
     }
 
@@ -3440,7 +3460,7 @@ mod tests {
         assert_eq!(rig.opens, 0, "audio started without a press");
         rig.press(E4);
         assert_eq!(rig.opens, 1);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
         rig.release(E4);
         rig.click(F4);
         assert_eq!(rig.opens, 1, "audio started twice");
@@ -3618,9 +3638,9 @@ mod tests {
         assert_eq!(
             rig.take(),
             [
-                "NoteOn 1 52 108",
+                "NoteOn 1 52 20",
                 "NoteOff 1 52",
-                "NoteOn 1 53 108",
+                "NoteOn 1 53 20",
                 "NoteOff 1 53"
             ]
         );
@@ -3648,10 +3668,10 @@ mod tests {
         assert_eq!(
             rig.take(),
             [
-                "NoteOn 1 52 108",
+                "NoteOn 1 52 20",
                 "NoteOn 1 55 64",
                 "NoteOff 1 52",
-                "NoteOn 1 53 108",
+                "NoteOn 1 53 20",
                 "NoteOff 1 55",
                 "NoteOff 1 53"
             ]
@@ -3670,7 +3690,7 @@ mod tests {
             rig.frame(vec![egui::Event::PointerMoved(E4)]);
             rig.frame(events);
             let tapped = rig.time;
-            assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+            assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
             rig.assert_gate(tapped, "NoteOff 1 52");
         }
         // A key pressed within the gate takes over at once.
@@ -3682,9 +3702,9 @@ mod tests {
         assert_eq!(
             rig.take(),
             [
-                "NoteOn 1 52 108",
+                "NoteOn 1 52 20",
                 "NoteOff 1 52",
-                "NoteOn 1 53 108",
+                "NoteOn 1 53 20",
                 "NoteOff 1 53"
             ]
         );
@@ -3697,7 +3717,7 @@ mod tests {
         rig.drag_to(OUTSIDE);
         rig.release(OUTSIDE);
         rig.frame(vec![]);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108", "NoteOff 1 52"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20", "NoteOff 1 52"]);
     }
 
     #[test]
@@ -3705,7 +3725,7 @@ mod tests {
         let mut rig = Rig::with_synth();
         rig.press(E4);
         rig.frame(vec![egui::Event::WindowFocused(false)]);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108", "NoteOff 1 52"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20", "NoteOff 1 52"]);
         // The release was lost with the focus: egui still reports the button down.
         rig.frame(vec![egui::Event::WindowFocused(true)]);
         rig.drag_to(F4);
@@ -3714,7 +3734,7 @@ mod tests {
         // A real release, then a new press plays again.
         rig.release(F4);
         rig.press(E4);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
     }
 
     #[test]
@@ -3726,7 +3746,7 @@ mod tests {
         rig.take();
         // The release was lost with the focus, so egui still has the button down; the next press is a new one.
         rig.press(F4);
-        assert_eq!(rig.take(), ["NoteOn 1 53 108"]);
+        assert_eq!(rig.take(), ["NoteOn 1 53 20"]);
         rig.release(F4);
         assert_eq!(rig.take(), ["NoteOff 1 53"]);
     }
@@ -3736,7 +3756,7 @@ mod tests {
         let mut rig = Rig::with_synth();
         rig.frame(vec![egui::Event::PointerMoved(E4)]);
         rig.frame(vec![button_event(E4, true), button_event(E4, false)]);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
         // A hidden web page runs no frame to end the gate, so the focus-loss frame ends it.
         rig.time += TAP_GATE / 4.0 - 0.1;
         rig.frame(vec![egui::Event::WindowFocused(false)]);
@@ -3792,13 +3812,13 @@ mod tests {
         // Room for one: the oldest goes, the rest keeps waiting.
         rig.rec.0.borrow_mut().room = Some(1);
         rig.frame(vec![]);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
         // The rest goes before the release's NoteOff.
         rig.rec.0.borrow_mut().room = None;
         rig.release(F4);
         assert_eq!(
             rig.take(),
-            ["NoteOff 1 52", "NoteOn 1 53 108", "NoteOff 1 53"]
+            ["NoteOff 1 52", "NoteOn 1 53 20", "NoteOff 1 53"]
         );
         assert_eq!(rig.app.audio.pending(), 0);
     }
@@ -3868,7 +3888,7 @@ mod tests {
         rig.click(header(1));
         assert_eq!(rig.app.selected_channel, 1);
         rig.press(E4);
-        assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+        assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
         rig.release(E4);
         rig.take();
         // The master becomes current, and its keys play nothing.
@@ -3890,10 +3910,12 @@ mod tests {
     }
 
     /// Transport button centres: mixer, keyboard settings, CTRL and close.
-    const MIXER: Pos2 = pos2(0.75 * U, BAR_Y);
-    const KEYBOARD_SETTINGS: Pos2 = pos2(2.25 * U, BAR_Y);
-    const CTRL: Pos2 = pos2(585.0 + 2.0 * 1.75 * U, BAR_Y);
-    const CLOSE: Pos2 = pos2(1170.0 - 0.75 * U, BAR_Y);
+    /// Centres of the transport buttons' holes (the black body): Mixer 58.5, keyboard settings 127.2, CONTROL
+    /// 721.0, close 1113.5 — all on the holes' centre line, 430.7.
+    const MIXER: Pos2 = pos2(58.5, HOLE_Y);
+    const KEYBOARD_SETTINGS: Pos2 = pos2(127.2, HOLE_Y);
+    const CTRL: Pos2 = pos2(721.0, HOLE_Y);
+    const CLOSE: Pos2 = pos2(1113.5, HOLE_Y);
     /// Inside the logo quarter-disc in the top-right corner, and the rack tab on the right edge (centred on the
     /// track rows, from the 1.5 U ruler to the panel).
     const LOGO: Pos2 = pos2(1150.0, 20.0);
@@ -4099,7 +4121,7 @@ mod tests {
         rig.click(REV);
         assert_eq!(
             rig.take(),
-            ["NoteOn 1 52 108", "NoteOff 1 52", "Seek 0", "ResetSound"]
+            ["NoteOn 1 52 20", "NoteOff 1 52", "Seek 0", "ResetSound"]
         );
     }
 
@@ -4114,7 +4136,7 @@ mod tests {
             rig.click(E4);
             assert_eq!(
                 rig.take(),
-                ["Play", "NoteOn 1 52 108", "NoteOff 1 52"],
+                ["Play", "NoteOn 1 52 20", "NoteOff 1 52"],
                 "{view:?}"
             );
         }
@@ -4868,15 +4890,6 @@ mod tests {
         rig.app.settings.key_names = false;
         let texts = rig.texts();
         assert!(has(&texts, "C3") && !has(&texts, "D"), "{texts:?}");
-    }
-
-    #[test]
-    fn the_meters_setting_shows_or_hides_the_cpu_and_ram_readouts() {
-        let mut rig = Rig::new();
-        let readout = |texts: Vec<String>| texts.iter().any(|t| t.ends_with(" MB"));
-        assert!(readout(rig.texts()));
-        rig.app.settings.hardware_meters = false;
-        assert!(!readout(rig.texts()));
     }
 
     #[test]
@@ -6027,8 +6040,9 @@ mod tests {
     use crate::song::ChannelParams;
     use crate::ui::keyboard_settings::{SCALES, scale_to_stored};
 
-    /// The BPM button; in the tempo dialog (over the whole screen) the dial's centre, the screen's.
-    const BPM: Pos2 = pos2(585.0 + 1.75 * U, BAR_Y);
+    /// The BPM monitor's tap target (the 55.9 % rect, centre 654.7, 423.9 at the default panel); in the tempo
+    /// dialog (over the whole screen) the dial's centre, the screen's.
+    const BPM: Pos2 = pos2(654.7, 423.9);
     const TEMPO_DIAL: Pos2 = pos2(585.0, 270.0);
 
     /// On the dial, 1 U out: 3, 6, 9 and 12 o'clock for `quarter` 0 to 3 (and on round), so that each next one is a

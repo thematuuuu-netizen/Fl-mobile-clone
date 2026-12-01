@@ -215,6 +215,9 @@ const PLUGIN_ROWS: [Row; 4] = [
 enum Choice {
     SoundMode,
     Theme,
+    /// `MIDI keyboard body:`: the body image the MIDI panel is built on, `Black` or `White`
+    /// ([`crate::ui::midi_body::MidiBody`]).
+    MidiBody,
     /// `Animation`: `Full`, `Reduced` (no animations) or `Minimal` (no scroll inertia either).
     Animation,
     /// `Sample memory limit` (#38): `Auto` or a fixed limit ([`crate::sample_cache::MEMORY_LIMITS`]); not on the web,
@@ -244,7 +247,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 57] = {
+const ROWS: [Row; 58] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -286,6 +289,7 @@ const ROWS: [Row; 57] = {
         row("Metronome level", Level),
         row("User interface:", Header),
         row("Theme:", Dropdown(Choice::Theme)),
+        row("MIDI keyboard body:", Dropdown(Choice::MidiBody)),
         row("UI font:", Dropdown(Choice::UiFont)),
         row("Browser font:", Dropdown(Choice::BrowserFont)),
         row("Animate plugin backgrounds", Toggle(|s| &mut s.plugin_anim)),
@@ -1221,6 +1225,11 @@ impl Choice {
                 .map(str::to_owned)
                 .enumerate()
                 .collect(),
+            Choice::MidiBody => ["Black", "White"]
+                .into_iter()
+                .map(str::to_owned)
+                .enumerate()
+                .collect(),
             Choice::SampleMemory => (crate::sample_cache::MEMORY_LIMITS.iter())
                 .map(|&(label, _)| label.to_owned())
                 .enumerate()
@@ -1248,6 +1257,7 @@ impl Choice {
             Choice::Theme => s.theme as usize,
             Choice::Animation if !s.inertia => 2,
             Choice::Animation => usize::from(!s.animations),
+            Choice::MidiBody => usize::from(s.midi_body),
             Choice::SampleMemory => usize::from(s.sample_memory_limit),
             Choice::Orientation => usize::from(s.screen_orientation),
             Choice::VersionSize => s.version_size_limit as usize,
@@ -1262,6 +1272,7 @@ impl Choice {
             Choice::SoundMode => s.sound_mode = value as u8,
             Choice::Theme => (s.theme, s.custom_theme) = (value as u32, String::new()),
             Choice::Animation => (s.animations, s.inertia) = (value == 0, value != 2),
+            Choice::MidiBody => s.midi_body = value as u8,
             Choice::SampleMemory => s.sample_memory_limit = value as u8,
             Choice::Orientation => s.screen_orientation = value as u8,
             Choice::VersionSize => s.version_size_limit = value as u32,

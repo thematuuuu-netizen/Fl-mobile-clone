@@ -7,8 +7,8 @@ use honeydew_audio::device::AudioRenderer;
 use super::*;
 use crate::song::{AutomationTarget, LaneKind, PPQ};
 
-/// REC, in the transport bar's slot 0 (two slots left of play).
-const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
+/// REC, the REC hole (39.5 % of the chassis width).
+const REC: Pos2 = pos2(461.2, 430.7);
 const BEAT: u64 = PPQ as u64;
 /// Channel 1's Level and Mute: the mixer strip, instance 0.
 const LEVEL: AutomationTarget = AutomationTarget {
@@ -1212,7 +1212,7 @@ fn an_armed_touched_key_starts_playback_and_records_its_note_as_held_in_one_undo
     // The note held sets the song-changed flag before the take ends.
     assert!(rig.app.files.modified());
     let log = rig.take();
-    assert!(log.contains(&"NoteOn 2 52 108".to_owned()), "{log:?}");
+    assert!(log.contains(&"NoteOn 2 52 20".to_owned()), "{log:?}");
     assert!(log.contains(&"Play".to_owned()), "{log:?}");
     rig.at_tick(6 * BEAT + 3 + BEAT / 2);
     rig.release(E4);

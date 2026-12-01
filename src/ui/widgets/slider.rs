@@ -5,6 +5,7 @@ use eframe::egui::{Color32, Pos2, Rect, Response, Ui, vec2};
 
 use super::{Control, Law, drag_control, growth, hovered, primary_down_on};
 use crate::ui::UiCtx;
+use crate::ui::buttons;
 
 /// Alpha of the channel halo around the track while the slider is touched or hovered.
 pub(super) const HALO: f32 = 0.4;
@@ -82,6 +83,85 @@ pub fn h_slider(
     display: impl Fn(f32) -> String,
 ) -> Response {
     slider(ui, cx, c, value, display, true)
+}
+
+/// A vertical fader with a skeuomorphic knob, for the MIDI panel's pitch and mod slots: the same drag law and track
+/// geometry as [`v_slider`] (a drag on the knob moves the value the same way, and the double-tap reset works), but
+/// the paint is hardware, not glass — no groove (the body's own slot is the background), a thin channel-coloured
+/// fill line from the value origin to the knob, and a gunmetal cap with grip ridges, a top highlight and a bright
+/// indicator line. Pressed, the knob sinks 1–2 px and its shadow grows.
+pub fn v_fader(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    c: &Control,
+    value: &mut f32,
+    display: impl Fn(f32) -> String,
+) -> Response {
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let (_, body, _) = c.strips(m);
+    let t = m.t();
+    let track = track(body, false, t, m.u(1.0));
+    let len = track.height();
+    let (response, v) = drag_control(ui, cx, c, value, Law::Track { len, horizontal: false });
+    let painter = ui.painter();
+    c.strip_texts(painter, m, v, display);
+    let down = primary_down_on(ui, &response);
+    let lift = crate::ui::anim::press_lift(ui.ctx(), c.id, down);
+    // The fill line: the channel colour at half strength, from the value origin (the middle when bipolar, the
+    // bottom otherwise) to the knob, 2 px wide on the track's centre line.
+    if !c.disabled {
+        let from = if c.bipolar { 0.5 } else { 0.0 };
+        let (a, b) = (point(track, false, from), point(track, false, v));
+        let line = Rect::from_x_y_ranges(
+            track.center().x - 1.0..=track.center().x + 1.0,
+            a.y.min(b.y)..=a.y.max(b.y),
+        );
+        painter.rect_filled(line, 0.0, c.channel.gamma_multiply(0.5));
+    }
+    // The knob: a gunmetal cap, 0.85 of the body wide and 1 U tall, centred on the value; pressed, it sinks.
+    let centre = point(track, false, v);
+    let size = vec2(body.width() * 0.85, m.u(1.0));
+    let sink = 1.5 * lift;
+    let cap = Rect::from_center_size(centre + vec2(0.0, sink), size);
+    // Its shadow, offset down, growing with the press.
+    let shadow = cap.translate(vec2(0.0, 2.0 + sink)).expand(1.0);
+    painter.rect_filled(shadow, 0.0, Color32::from_black_alpha(128));
+    let (gun_top, gun_bottom) = if c.disabled {
+        (colors.control_fill.to_color32(), colors.menu_fill.to_color32())
+    } else {
+        (Color32::from_rgb(96, 98, 104), Color32::from_rgb(38, 40, 44))
+    };
+    buttons::gradient(painter, cap, gun_top, gun_bottom);
+    // A 1 px top highlight, 2 px dark side strips (the rails), and three horizontal lines across the cap: dark
+    // grip ridges at a quarter and three quarters, and the bright indicator line across the middle.
+    let hi = Rect::from_x_y_ranges(cap.x_range(), cap.top()..=cap.top() + 1.0);
+    painter.rect_filled(hi, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 90));
+    for side in [cap.left(), cap.right() - 2.0] {
+        let strip = Rect::from_x_y_ranges(side..=side + 2.0, cap.y_range());
+        painter.rect_filled(strip, 0.0, Color32::from_rgb(20, 20, 22));
+    }
+    let ridge = |f: f32| {
+        let y = cap.top() + f * cap.height();
+        let line = Rect::from_x_y_ranges(
+            cap.left() + 3.0..=cap.right() - 3.0,
+            y - 0.5..=y + 0.5,
+        );
+        painter.rect_filled(line, 0.0, Color32::from_rgb(20, 20, 22));
+    };
+    ridge(0.25);
+    ridge(0.75);
+    // The bright indicator line across the middle, 2 px.
+    let mid = cap.center().y;
+    let indicator = Rect::from_x_y_ranges(
+        cap.left() + 3.0..=cap.right() - 3.0,
+        mid - 1.0..=mid + 1.0,
+    );
+    painter.rect_filled(
+        indicator,
+        0.0,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 230),
+    );
+    response
 }
 
 fn slider(

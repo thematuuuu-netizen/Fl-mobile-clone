@@ -637,8 +637,8 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) {
     }
     restretched(state, ui, app);
     let pads = &mut state.pads;
-    // A keys area exactly 0 tall hides them.
-    let shown = app.regions.keyboard.height() != 0.0;
+    // A window exactly 0 tall hides them.
+    let shown = app.regions.window.height() != 0.0;
     match pads_channel(app.song, *app.selected).filter(|_| shown) {
         Some(channel) => show_pads(pads, ui, app, channel),
         None => release(pads, app.audio),
@@ -676,7 +676,7 @@ pub fn pads_channel(song: &Song, current: usize) -> Option<usize> {
     (first.kind == LaneKind::Drums).then_some(current)
 }
 
-/// `channel`'s pads in the pads rect of `app.regions.keyboard` ([`pads_rect`]: 0.35 U under the keys' top, overflowing
+/// `channel`'s pads in the pads rect of `app.regions.window` ([`pads_rect`]: 0.35 U under the keys' top, overflowing
 /// below the panel when the grid is taller), playing its slots' notes: each finger's pad held until its lift (or
 /// until the pads go), a tap for [`TAP_GATE`]. A pad dropped on another swaps their slots in the kit's `PADS` map
 /// ([`drums::pad_slot`]), an undo step with nothing for the audio; unless the pads are locked (`lockpads`). A channel
@@ -691,7 +691,7 @@ fn show_pads(pads: &mut Pads, ui: &mut egui::Ui, app: &mut AppCtx, channel: usiz
     let empty = DrumKit::default();
     let kit = ch.drum_kit.as_ref().unwrap_or(&empty);
     let color = channel_color(ch.hue, app.cx.theme).to_color32();
-    let keyboard = pads_rect(app.regions.keyboard, app.cx.m);
+    let keyboard = pads_rect(app.regions.window, app.cx.m);
     let mut ui = ui.new_child(
         UiBuilder::new()
             .id(("drum pads", channel))

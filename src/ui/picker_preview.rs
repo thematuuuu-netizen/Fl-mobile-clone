@@ -299,9 +299,9 @@ impl KeyStrip {
             bar: rect,
             strip: Rect::NOTHING,
             knobs: Vec::new(),
-            scroll_left: rect.left(),
         };
-        let grabbed = self.grab.track(ui, &zone, false, m);
+        // The keyboard in pickers keeps its pinch and wheel zoom (the panel's grab does not zoom).
+        let grabbed = self.grab.track(ui, &zone, false, m, true);
         // Two fingers zoom once they pinch.
         let pinching = self.pinch(ui, keys_id, m);
         let multi = ui.input(|i| i.multi_touch().is_some());

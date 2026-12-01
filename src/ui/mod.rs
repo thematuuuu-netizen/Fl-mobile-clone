@@ -15,6 +15,7 @@ pub mod keyboard;
 pub mod layout;
 pub mod main_menu;
 pub mod main_screen;
+pub mod midi_body;
 pub mod mixer;
 pub mod modules_browser;
 pub mod piano_roll;

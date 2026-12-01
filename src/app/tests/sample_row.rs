@@ -61,7 +61,7 @@ fn the_row_replaces_the_keyboard_while_an_audio_clip_is_current() {
     rig.frame(vec![]);
     assert!(!rig.row_drawn(Ctl::Level));
     rig.click(E4);
-    assert_eq!(rig.take(), ["NoteOn 1 52 108", "NoteOff 1 52"]);
+    assert_eq!(rig.take(), ["NoteOn 1 52 20", "NoteOff 1 52"]);
     // The audio editor's clip is current too, from its `Edit`.
     rig.edit(1);
     rig.slide_split();

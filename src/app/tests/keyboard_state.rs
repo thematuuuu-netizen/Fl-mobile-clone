@@ -10,15 +10,10 @@ use honeydew_audio::device::AudioRenderer;
 
 #[test]
 fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
-    for (width, scale, wheels) in [
-        (480.0, 75, false),
-        (1170.0, 100, true),
-        (2048.0, 125, false),
-    ] {
+    for (width, scale) in [(480.0, 75), (1170.0, 100), (2048.0, 125)] {
         let mut rig = Rig::new();
         rig.app.main_screen = MainScreen::default();
         rig.app.settings.ui_scale = scale;
-        rig.app.settings.show_wheels = wheels;
         rig.app
             .add_bare_channel(ChannelKind::Synth(SynthKind::MiniSynth), 0);
         let draw = |rig: &mut Rig| {
@@ -47,7 +42,7 @@ fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
         let middle_c = keys.iter().find(|k| k.midi == 60).unwrap().rect(rect);
         assert!(
             (middle_c.center().x - rect.center().x).abs() < 0.01,
-            "width {width}, scale {scale}, wheels {wheels}: rect {rect:?}, key {middle_c:?}, view {:?}, U {}",
+            "width {width}, scale {scale}: rect {rect:?}, key {middle_c:?}, view {:?}, U {}",
             rig.app.main_screen.keys_view,
             m.u(1.0),
         );

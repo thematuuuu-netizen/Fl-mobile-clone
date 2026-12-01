@@ -1,21 +1,24 @@
 //! The keyboard settings strip, opened by the transport's icon-48 button. In order: `Reset`, the `Project Key` and
 //! `Project Scale` spinners, then for a drum channel the `Lock` padlock, and for a notes channel the `Keyboard` spinner
-//! and the wheels toggle (icon 12), then in `Chords` and `Strum` the chord controls (`ChordSet` ≡, `Octave`,
+//! and the key-width knob, then in `Chords` and `Strum` the chord controls (`ChordSet` ≡, `Octave`,
 //! `Velocity`, and in `Chords` only `Timing` and `Hold`), in `Classic` and `Scale` the two-rows toggle (icon 13).
 //! Which parts show depends on the channel and kind (see `Shown`). The quick scale buttons (`Major`, `Harmonic`,
 //! `Melodic`, `Minor`) do not exist.
 //!
-//! The strip sits in the bottom keyboard panel under the transport bar, placed by [`strip_rect`]; the keys below it get
-//! [`keys_rect`]. It is 3 U tall with one row of controls and 6.25 U with two, two when 2 U a control do not fit the
-//! width ([`strip_height`]); the controls sit in equal cells at most 5 U wide, centred ([`layout`]).
+//! The strip floats over the window's top in the bottom keyboard panel (it never takes the keys' room: the panel's
+//! keys live in the body's window, [`crate::ui::midi_body::window_rect`]). It is 3 U tall with one row of controls
+//! and 6.25 U with two, two when 2 U a control do not fit the width ([`strip_height`]); the controls sit in equal
+//! cells at most 5 U wide, centred ([`layout`]).
 //!
 //! - The strip takes the rect it is given, filled with `moduleFill` with a 1 px `background` border inside.
-//! - `Reset` puts every value of the panel back to its default (`C`, `Chromatic`, `Classic`, both toggles off): so two
-//!   rows go off with the wheels and key-lock. It resets the chords too: the default set, `Octave` 0, `Timing` 0,
+//! - `Reset` puts every value of the panel back to its default (`C`, `Chromatic`, `Classic`, the key width auto, both
+//!   toggles off): so two rows go off with key-lock. It resets the chords too: the default set, `Octave` 0, `Timing` 0,
 //!   `Velocity` 0.5, `Hold` off; and the chord editor closes. The pads' lock stays.
-//! - Icon 12 (two faders) toggles the pitch and mod wheels, icon 13 (two bars) the second keyboard row and the padlock
-//!   (icon 39) the drum pads' lock: the settings `showWheels`, `showTwoRows` and `lockpads`. A button is lit (a `text`
-//!   disc under a `moduleFill` icon) while its toggle is on.
+//! - The key-width knob sets the white keys' width, 1 … 8 U, or `Auto` (19 white keys fit the window; a double tap
+//!   returns to it): the setting `keyWidth`. Icon 13 (two bars) toggles the second keyboard row and the padlock
+//!   (icon 39) the drum pads' lock: the settings `showTwoRows` and `lockpads`. A button is lit (a `text`
+//!   disc under a `moduleFill` icon) while its toggle is on. There is no wheels toggle: the pitch and mod faders sit
+//!   in the body's slots, always, so the toggle would be a bug.
 //! - The `Keyboard` spinner picks any of the four kinds. `Chords` and `Strum` put the chord keyboard
 //!   ([`crate::ui::chord_keyboard`]) in the piano's place; `ChordSet` ≡ `Open Editor` opens the chord editor
 //!   ([`crate::ui::chord_editor`]) under its strips; only `Close Editor` and Reset close it.
@@ -61,11 +64,6 @@ const CELL_MIN: f32 = 2.0;
 const CELL_MAX: f32 = 5.0;
 /// How far the pads and the sample row sit below the keys' top, in U.
 const PADS_Y: f32 = 0.35;
-/// A pitch or mod wheel's width, in U.
-const WHEEL_W: f32 = 2.0;
-/// The room under the wheels, and their greatest height, in U.
-const WHEEL_ROOM: f32 = 0.5;
-const WHEEL_MAX: f32 = 5.0;
 /// The keyboard panel's default preferred height (`preferredKbdSizeCells`), in U.
 pub const PANEL_H: f32 = 5.0;
 
@@ -85,7 +83,8 @@ pub fn strip_rect(bar: Rect, h: f32, m: &Metrics) -> Rect {
 
 /// The keys' area of the bottom keyboard `panel`: under the bar and the `strip`. Its height K has no minimum: on a panel
 /// shorter than the bar and the open strip it is negative, and the content is laid out below the panel's bottom. Only
-/// K = 0 hides the content.
+/// K = 0 hides the content. (The panel's keys live in the body's window, not here; this is the pads' and the sample
+/// row's area in the tests and the drum view.)
 pub fn keys_rect(panel: Rect, strip: Rect) -> Rect {
     panel.with_min_y(strip.bottom())
 }
@@ -96,27 +95,11 @@ pub fn pads_rect(keys: Rect, m: &Metrics) -> Rect {
     keys.with_min_y(keys.top() + m.u(PADS_Y))
 }
 
-/// The piano's keys rect R in the keys area `keys`: 4 U narrower on the left while the wheels show.
-pub fn piano_rect(keys: Rect, wheels: bool, m: &Metrics) -> Rect {
-    let x = if wheels { m.u(2.0 * WHEEL_W) } else { 0.0 };
-    keys.with_min_x(keys.left() + x)
-}
-
-/// The `MOD` and `PITCH` wheels, left to right from the keys area's left edge, each [`WHEEL_W`] wide, from the keys'
-/// top (under an open strip): min(K − 0.5 U, 5 U) tall, centred in K − 0.5 U when capped.
-pub fn wheel_rects(keys: Rect, m: &Metrics) -> [Rect; 2] {
-    let room = keys.height() - m.u(WHEEL_ROOM);
-    let h = room.min(m.u(WHEEL_MAX));
-    let top = keys.top() + (room - h) / 2.0;
-    [0.0, WHEEL_W]
-        .map(|x| Rect::from_min_size(pos2(keys.left() + m.u(x), top), vec2(m.u(WHEEL_W), h)))
-}
-
-/// The keyboard panel's height for a preferred height of `preferred` U on a screen `screen_h` points tall:
-/// trunc(preferred · U) px, within the collapsed height `c` … M ([`crate::ui::panel_resize::full`]).
-pub fn panel_target(preferred: f32, screen_h: f32, c: f32, m: &Metrics) -> f32 {
-    let full = crate::ui::panel_resize::full(screen_h, c, m);
-    ((preferred * m.u_px()).trunc() / m.ppp()).clamp(c, full)
+/// The keyboard panel's height for a preferred height of `preferred` U on a `screen`: trunc(preferred · U) px, within
+/// the panel's limits ([`crate::ui::panel_resize::limits`]).
+pub fn panel_target(preferred: f32, screen: Rect, m: &Metrics) -> f32 {
+    let (min, max) = crate::ui::panel_resize::limits(screen);
+    ((preferred * m.u_px()).trunc() / m.ppp()).clamp(min, max)
 }
 
 /// The panel's height `h` (points) one frame on toward `target`, going `k` of the way ([`crate::ui::anim::step`] at
@@ -203,12 +186,12 @@ pub struct KeyboardSettings {
     /// song file stores; [`scale_from_stored`] and [`scale_to_stored`] convert.
     pub scale: usize,
     pub mode: KeyboardMode,
-    /// Icon 12: the pitch and mod wheels are shown.
-    pub wheels: bool,
+    /// The key-width knob: one white key's width in U, 0 is auto (19 white keys fit the window).
+    pub key_width: f32,
     /// Icon 13: the keyboard has two rows.
     pub two_rows: bool,
-    /// The current channel's first lane is a notes lane (or it has none): `Keyboard`, icon 12 and the chord controls
-    /// show only then. The view sets it every frame.
+    /// The current channel's first lane is a notes lane (or it has none): `Keyboard`, the key-width knob and the
+    /// chord controls show only then. The view sets it every frame.
     pub notes: bool,
     /// The current channel's first lane is a drum lane: `Lock` shows. The view sets it every frame.
     pub drums: bool,
@@ -228,7 +211,7 @@ impl Default for KeyboardSettings {
             key: 0,
             scale: CHROMATIC,
             mode: KeyboardMode::Classic,
-            wheels: false,
+            key_width: 0.0,
             two_rows: false,
             notes: true,
             drums: false,
@@ -255,7 +238,8 @@ pub enum KeyboardSettingsAction {
     Key(usize),
     Scale(usize),
     Mode(KeyboardMode),
-    Wheels(bool),
+    /// The key width, in U (0 is auto).
+    KeyWidth(f32),
     TwoRows(bool),
     /// `Lock`: the pads' lock.
     Lock(bool),
@@ -291,13 +275,13 @@ fn scale_popup(current: usize) -> Vec<PopupItem<usize>> {
 }
 
 /// Which parts of the strip show: `Reset`, `Project Key` and `Project Scale` always; `Lock` for a drum channel;
-/// `Keyboard` and icon 12 for a notes channel; icon 13 for one not in `Chords` or `Strum`; `ChordSet`, `Octave` and
-/// `Velocity` for one in them; `Timing` and `Hold` in `Chords` only.
+/// `Keyboard` and the key-width knob for a notes channel; icon 13 for one not in `Chords` or `Strum`; `ChordSet`,
+/// `Octave` and `Velocity` for one in them; `Timing` and `Hold` in `Chords` only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Shown {
     lock: bool,
     mode: bool,
-    wheels: bool,
+    key_width: bool,
     two_rows: bool,
     chords: bool,
     timing: bool,
@@ -308,7 +292,7 @@ impl Shown {
         Self {
             lock: drums,
             mode: notes,
-            wheels: notes,
+            key_width: notes,
             two_rows: notes && !mode.chords(),
             chords: notes && mode.chords(),
             timing: notes && mode == KeyboardMode::Chords,
@@ -324,7 +308,7 @@ impl Shown {
             (Scale, true),
             (Lock, self.lock),
             (Mode, self.mode),
-            (Wheels, self.wheels),
+            (KeyWidth, self.key_width),
             (ChordSet, self.chords),
             (Octave, self.chords),
             (Velocity, self.chords),
@@ -346,7 +330,7 @@ enum Part {
     Scale,
     Lock,
     Mode,
-    Wheels,
+    KeyWidth,
     ChordSet,
     Octave,
     Velocity,
@@ -360,7 +344,7 @@ impl Part {
     /// `ChordSet` (0, 2.6: its 0.75 U caption, then its ≡ box from 0.45 U).
     fn span(self) -> (f32, f32) {
         match self {
-            Part::Reset | Part::Lock | Part::Wheels | Part::Hold | Part::TwoRows => (0.45, 2.33),
+            Part::Reset | Part::Lock | Part::Hold | Part::TwoRows => (0.45, 2.33),
             Part::ChordSet => (0.0, 2.6),
             _ => (0.0, ROW_H),
         }
@@ -407,12 +391,12 @@ fn layout(rect: Rect, shown: Shown, m: &Metrics) -> (Vec<(Part, Rect)>, Option<R
     (placed, divider)
 }
 
-/// The strip's knobs, where the panel's resize grab does not start: `Velocity` and `Timing` while they show, in the
-/// strip `rect`.
+/// The strip's knobs, where the panel's resize grab does not start: `Key Width`, and `Velocity` and `Timing` while
+/// they show, in the strip `rect`.
 pub fn knob_rects(rect: Rect, notes: bool, mode: KeyboardMode, m: &Metrics) -> Vec<Rect> {
     let (parts, _) = layout(rect, Shown::of(notes, false, mode), m);
     (parts.into_iter())
-        .filter(|(p, _)| matches!(p, Part::Velocity | Part::Timing))
+        .filter(|(p, _)| matches!(p, Part::KeyWidth | Part::Velocity | Part::Timing))
         .map(|(_, r)| r)
         .collect()
 }
@@ -506,10 +490,33 @@ impl KeyboardSettings {
                         action = Some(A::Mode(self.mode));
                     }
                 }
-                Part::Lock | Part::Wheels | Part::TwoRows => {
+                Part::KeyWidth => {
+                    // The knob's v is 0 at `Auto`, then 1 … 8 U over (0, 1]: v = (width − 1) / 7. A double tap
+                    // resets it to its default, 0 (`Auto`).
+                    let mut v = if self.key_width == 0.0 {
+                        0.0
+                    } else {
+                        (self.key_width - 1.0) / 7.0
+                    };
+                    let control = Control {
+                        menu: ParamMenu::Unbound,
+                        ..Control::new(id.with("key_width"), r, "Key Width", text, 0.0)
+                    };
+                    let shown = |v: f32| {
+                        if v == 0.0 {
+                            "Auto".to_owned()
+                        } else {
+                            format!("{:.2} U", 1.0 + v * 7.0)
+                        }
+                    };
+                    if knob(ui, cx, &control, &mut v, shown).changed() {
+                        self.key_width = if v == 0.0 { 0.0 } else { 1.0 + v * 7.0 };
+                        action = Some(A::KeyWidth(self.key_width));
+                    }
+                }
+                Part::Lock | Part::TwoRows => {
                     let (name, icon, on) = match part {
                         Part::Lock => ("lock", IconId::Locked, &mut self.lock),
-                        Part::Wheels => ("wheels", IconId::ChannelVolume, &mut self.wheels),
                         _ => ("two_rows", IconId::Tracks, &mut self.two_rows),
                     };
                     let d = m.u(ICON_D);
@@ -518,14 +525,12 @@ impl KeyboardSettings {
                         *on = !*on;
                         action = Some(match part {
                             Part::Lock => A::Lock(*on),
-                            Part::Wheels => A::Wheels(*on),
                             _ => A::TwoRows(*on),
                         });
                     }
                     let square = Rect::from_center_size(r.center(), vec2(d, d));
                     draw_icon(ui.painter(), square, icon, ink, ICON_SIZE, m);
                     let tip = match part {
-                        Part::Wheels => Some("Pitch and mod wheels"),
                         Part::TwoRows => Some("Two keyboard rows"),
                         _ => None,
                     };
@@ -782,11 +787,13 @@ mod tests {
         );
     }
 
-    /// The settings strip of the 1170 × 540 screen at U = 32, open in the default 5 U panel (3 U under its 1.75 U
-    /// button bar).
+    /// The settings strip of the 1170 × 540 screen at U = 32, open in the default 5 U panel, floating over the
+    /// window's top.
     fn panel() -> Rect {
         let m = metrics();
-        Regions::new(SCREEN, &m).with_strip(STRIP_H, &m).strip
+        Regions::new(SCREEN, &m)
+            .with_strip(STRIP_H, crate::ui::midi_body::MidiBody::Black, &m)
+            .strip
     }
 
     struct Rig {
@@ -825,6 +832,11 @@ mod tests {
 
         fn click(&mut self, pos: Pos2) {
             self.run(|s, f| s.click(pos, f));
+            self.frame();
+        }
+
+        fn drag(&mut self, from: Pos2, offsets: &[Vec2]) {
+            self.run(|s, f| s.drag(from, offsets, f));
             self.frame();
         }
 
@@ -870,7 +882,7 @@ mod tests {
                 key: at(Part::Key),
                 scale: at(Part::Scale),
                 mode: at(Part::Mode),
-                wheels: centre(Part::Wheels),
+                key_width: at(Part::KeyWidth),
                 two_rows: centre(Part::TwoRows),
                 chord_set: at(Part::ChordSet),
                 octave: at(Part::Octave),
@@ -887,7 +899,7 @@ mod tests {
         key: Rect,
         scale: Rect,
         mode: Rect,
-        wheels: Pos2,
+        key_width: Rect,
         two_rows: Pos2,
         chord_set: Rect,
         octave: Rect,
@@ -975,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wheels_and_two_rows_toggle_lit_and_reset_turns_everything_off() {
+    fn the_key_width_knob_and_the_two_rows_toggle_lit_and_reset_turns_everything_off() {
         let mut rig = Rig::new();
         let l = rig.layout();
         let text = crate::theme::theme_by_id(0).colors.text.to_color32();
@@ -989,14 +1001,19 @@ mod tests {
                 _ => false,
             })
         };
-        // Icon 12 toggles the wheels, lit while on.
-        assert!(!lit(&rig, l.wheels));
-        rig.click(l.wheels);
-        assert_eq!(rig.actions, [A::Wheels(true)]);
-        assert!(rig.settings.wheels && lit(&rig, l.wheels));
-        rig.click(l.wheels);
-        assert_eq!(rig.actions.last(), Some(&A::Wheels(false)));
-        assert!(!rig.settings.wheels && !lit(&rig, l.wheels));
+        // The key-width knob starts at `Auto`; a drag up widens the keys (1 … 8 U), and the knob shows the width.
+        assert!(rig.texts().iter().any(|t| t == "Key Width"));
+        assert!(rig.texts().iter().any(|t| t == "Auto"));
+        assert_eq!(rig.settings.key_width, 0.0);
+        rig.drag(l.key_width.center(), &[vec2(0.0, -100.0)]);
+        let width = match rig.actions.last() {
+            Some(&A::KeyWidth(w)) => w,
+            other => panic!("a key-width action, got {other:?}"),
+        };
+        assert!((1.0..=8.0).contains(&width), "width {width}");
+        assert_eq!(rig.settings.key_width, width);
+        assert!(rig.texts().iter().any(|t| t.ends_with(" U")), "{}", rig.texts().join(", "));
+        assert!(!rig.texts().iter().any(|t| t == "Auto"));
         rig.actions.clear();
         // Icon 13 toggles two rows, lit while on.
         assert!(!lit(&rig, l.two_rows));
@@ -1018,16 +1035,17 @@ mod tests {
         assert_eq!(ink("Classic"), Some(text));
         assert_eq!(ink("Project Key"), Some(text));
 
-        // Reset turns two rows off with the wheels and key-lock (the key and the scale), and the kind back to Classic.
+        // Reset turns two rows off with the key width and key-lock (the key and the scale), and the kind back to
+        // Classic.
         rig.click(l.two_rows);
-        rig.click(l.wheels);
         rig.click(chevrons(l.key).1);
         rig.click(chevrons(l.mode).1);
-        assert!(rig.settings.two_rows && rig.settings.wheels);
+        assert!(rig.settings.two_rows && rig.settings.key_width > 0.0);
         rig.click(l.reset);
         assert_eq!(rig.actions.last(), Some(&A::Reset));
         assert_eq!(rig.settings, KeyboardSettings::default());
-        assert!(!lit(&rig, l.two_rows) && !lit(&rig, l.wheels));
+        assert!(!lit(&rig, l.two_rows));
+        assert!(rig.texts().iter().any(|t| t == "Auto"));
     }
 
     /// A bottom panel `h` U tall at the bottom of the 540-point screen, at `ppp`.
@@ -1090,41 +1108,16 @@ mod tests {
     }
 
     #[test]
-    fn the_wheels_start_at_the_keys_top_at_most_5_u_tall_centred_when_capped_and_narrow_the_piano()
-    {
-        for ppp in [1.0, 2.0] {
-            // (keys area K, wheel h, wheel top under the keys' top), in U.
-            for (k, wheel, top) in [(4.25, 3.75, 0.0), (5.5, 5.0, 0.0), (7.5, 5.0, 1.0)] {
-                let (keys, m) = panel_of(k, ppp);
-                let u = m.u(1.0);
-                let what = format!("{k} U, ppp {ppp}");
-                let [wheel_mod, pitch] = wheel_rects(keys, &m);
-                for (r, x) in [(wheel_mod, 0.0), (pitch, 2.0)] {
-                    near(r.left(), keys.left() + x * u, &what);
-                    near(r.width(), 2.0 * u, &what);
-                    near(r.top(), keys.top() + top * u, &what);
-                    near(r.height(), wheel * u, &what);
-                }
-                // With them shown, the piano starts 4 U right and is 4 U narrower.
-                let r = piano_rect(keys, true, &m);
-                near(r.left(), keys.left() + 4.0 * u, &what);
-                near(r.width(), keys.width() - 4.0 * u, &what);
-                assert_eq!(piano_rect(keys, false, &m), keys);
-            }
-        }
-    }
-
-    #[test]
     fn the_panel_height_stays_in_range_and_eases_to_the_target_snapping_within_2_px() {
         for ppp in [1.0, 2.0] {
             let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
             let u = m.u(1.0);
-            // c … M (the screen less the ruler, #57, #92).
-            let min = crate::ui::panel_resize::collapsed(1, &m);
-            assert_eq!(panel_target(5.0, 540.0, min, &m), 5.0 * u);
-            assert_eq!(panel_target(0.0, 540.0, min, &m), min);
-            let full = crate::ui::panel_resize::full(540.0, min, &m);
-            assert_eq!(panel_target(100.0, 540.0, min, &m), full);
+            // The panel's limits on the 540-point screen: least the top strip, greatest 75 % of the screen.
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(540.0, 540.0));
+            let (min, max) = crate::ui::panel_resize::limits(screen);
+            assert_eq!(panel_target(5.0, screen, &m), 5.0 * u);
+            assert_eq!(panel_target(0.0, screen, &m), min);
+            assert_eq!(panel_target(100.0, screen, &m), max);
             // h ← h + 0.5·(t − h) a frame at 60 fps, snapping within 2 px.
             let (from, to) = (5.0 * u, 6.0 * u);
             let mut h = from;

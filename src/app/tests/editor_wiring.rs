@@ -34,7 +34,7 @@ fn pad(index: usize) -> Pos2 {
 pub(super) fn pad_in(panel_u: f32, index: usize) -> Pos2 {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let keys = Regions::sized(screen, panel_u * U, 1, &m).keyboard;
+    let keys = Regions::sized(screen, panel_u * U, &m).window;
     let area = crate::ui::keyboard_settings::pads_rect(keys, &m);
     drums::pad_grid(area, 1170.0, U).centres[index]
 }
@@ -2082,7 +2082,7 @@ fn a_song_replace_stops_a_held_pad_or_key_in_the_engine_it_played_on() {
     rig.frame(vec![]);
     assert_eq!(
         rig.take(),
-        ["NoteOn 1 52 108", "NoteOff 1 52", "Stop", "ReplaceSong"]
+        ["NoteOn 1 52 20", "NoteOff 1 52", "Stop", "ReplaceSong"]
     );
 }
 
@@ -2860,7 +2860,7 @@ fn a_press_held_over_the_hide_stays_ignored_until_its_release_without_any_focus_
     rig.press(E4);
     assert!((rig.key_level(E4) - 0.9).abs() < 0.01);
     rig.app.on_hidden();
-    assert_eq!(rig.take(), ["NoteOn 1 52 108", "NoteOff 1 52"]);
+    assert_eq!(rig.take(), ["NoteOn 1 52 20", "NoteOff 1 52"]);
     rig.frame(vec![]);
     let fading = rig.key_level(E4);
     assert!(fading < 0.8, "{fading}");
@@ -2870,7 +2870,7 @@ fn a_press_held_over_the_hide_stays_ignored_until_its_release_without_any_focus_
     assert_eq!(rig.key_level(F4), 0.0);
     rig.release(F4);
     rig.press(E4);
-    assert_eq!(rig.take(), ["NoteOn 1 52 108"]);
+    assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
     assert!(rig.key_level(E4) > 0.9);
 }
 
@@ -4009,13 +4009,13 @@ fn rec_armed_gives_the_step_knob_its_record_icon_and_a_tap_on_the_knob_plays() {
     assert!(rig.app.main_screen.playing);
 }
 
-/// The whole keyboard panel is `controlFill` (bar, keys and pads alike) under a 1 px `background` line at its top; over
+/// The whole keyboard panel is the theme `background` with the body image over it (bar, keys and pads alike); over
 /// The pads, it shows in the 0.35 U gap above them.
 #[test]
-fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_piano_and_the_pads() {
+fn the_keyboard_panel_is_the_background_with_the_body_image_behind_the_piano_and_the_pads() {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let regions = Regions::sized(screen, crate::ui::keyboard_settings::PANEL_H * U, 1, &m);
+    let regions = Regions::sized(screen, crate::ui::keyboard_settings::PANEL_H * U, &m);
     let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
     let on_top = |rig: &Rig, at: Pos2| {
         (rig.out.shapes.iter().rev()).find_map(|s| match &s.shape {
@@ -4029,20 +4029,23 @@ fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_pi
             colors.control_fill.to_color32(),
             colors.background.to_color32(),
         );
-        assert!(rig.rects(control).contains(&panel), "{what}");
-        let px = 1.0 / rig.ctx.pixels_per_point();
-        for x in [1.0, 300.0, 1100.0] {
-            assert_eq!(
-                on_top(&rig, pos2(x, panel.top() + 0.25 * px)),
-                Some(bg),
-                "{what} {x}"
-            );
-        }
+        // The background covers the panel; no controlFill does (the panel is the background + the body image).
+        assert!(rig.rects(bg).contains(&panel), "{what}");
+        assert!(!rig.rects(control).contains(&panel), "{what}");
+        // The body image: the one mesh as wide as the panel, its top the panel's top (chassis-aligned).
+        let body = (rig.out.shapes.iter()).any(|s| match &s.shape {
+            Shape::Mesh(mesh) => {
+                let b = mesh.calc_bounds();
+                b.top() == panel.top() && b.width() == panel.width()
+            }
+            _ => false,
+        });
+        assert!(body, "{what}");
         if what == "pads" {
-            // The gap above the pads: `controlFill` on top, every pad below it (the top row's apexes reach 0.06 r
+            // The gap above the pads: `background` on top, every pad below it (the top row's apexes reach 0.06 r
             // above the pads' area).
-            let gap = pos2(300.0, regions.keyboard.top() + 0.1 * U);
-            assert_eq!(on_top(&rig, gap), Some(control));
+            let gap = pos2(300.0, regions.window.top() + 0.1 * U);
+            assert_eq!(on_top(&rig, gap), Some(bg));
             let apex = (rig.out.shapes.iter())
                 .filter_map(|s| match &s.shape {
                     // Under the bar: its keyboard-settings icon has 6-point keys too.

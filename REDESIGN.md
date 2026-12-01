@@ -27,6 +27,10 @@ iPhone app. The audio engine and song format are untouched.
    prototype design; the user judges each app piece from real screenshots
    on their phone (POCO X6 Pro). Desktop/source verification does not
    count as acceptance.
+   **Exception (user order, 2026-12-01): the MIDI panel piece (§11) was
+   built directly in the repo app, no web prototype** — the user said
+   they want to feel it inside the app, not in a prototype. That
+   exception covers §11 only; the rule stands for everything else.
 2. **Reuse before rebuilding.** Mine the reference implementations (§9) for
    exact design values and behaviour. Kotlin/Compose code cannot compile
    inside Rust/egui — reuse means copying design values and porting
@@ -152,6 +156,12 @@ by a repository they are about to supply. Until that repo arrives: do NOT
 design or redraw any glyph; the stage-2 SF-style icons stay exactly as
 they are, as placeholders, inside the new glass structure.
 
+**Exception (user order, 2026-12-01): the MIDI panel (§11) uses the
+app's own icons from `src/icons.rs`** — the user said the glass button
+icons must be the app's own top-strip button icons, same design, no
+invented glyphs. The user-supplied glyph repo is still pending for a
+future rebuild of the icon set.
+
 ## 6. Rollout scope and checklist
 
 Scope (user, 2026-11-19): glass buttons in the app based on v14 — the
@@ -164,9 +174,14 @@ look.
       and PLAY on the tracks screen are v14 glass discs (play tinted),
       pressed on the standard's spring/gain/pull; `REDESIGN.md` created;
       the v14 standard recorded in `src/ui/glass.rs`.
+- [x] **Piece 1b — the MIDI keyboard panel** (this commit, §11): the
+      panel is the new black/white body image, with 19-key piano, ten
+      glass buttons in the body's holes, skeuomorphic pitch/mod faders
+      in the slots, and the monitors blank. **← current piece; the Toggle
+      waits on the user's phone verdict on this one.**
 - [ ] **Piece 2 — the Toggle**: rebuild the app's switches on the Kyant0
       LiquidToggle construction with the Toggle row of the standard,
-      where switches are needed. **← next step**
+      where switches are needed.
 - [ ] Piece 3 — the toolbar, if needed, on the buttons row.
 - [ ] Piece 4 — faders where the app needs them (e.g. the main
       compressor's faders), on the fader row; Lemon plugins excluded.
@@ -199,6 +214,9 @@ non-Lemon plugin mesh-gradient/glow (stage 6). Final suite at stage 6:
 - **The transport slot layout does not change** in this rollout (fixed
   square slots, heavily tested); v14 contributes material, motion and
   settings, not slot geometry.
+  **Superseded for the MIDI panel piece (§11) by the user's 2026-12-01
+  order**: the transport bar's slot layout is replaced there by the
+  body's ten holes, and the panel's size limits are the body's own.
 
 ## 9. Vital references
 
@@ -230,3 +248,138 @@ Pruned by the user to the essential only:
   ~13–15 min.
 - The user installs the APK on their POCO X6 Pro and reviews via
   screenshots; their verdict is the acceptance test for every piece.
+
+## 11. Piece 1b — the MIDI keyboard panel (2026-12-01, current)
+
+**Status: built, pushed, awaiting the user's phone verdict.** The user
+ordered this piece built directly in the repo app (no web prototype),
+2026-12-01 — see the exception in §2.
+
+### What it is
+
+The bottom keyboard panel is the MIDI controller body itself: the panel
+background is a body image (black or white, picked in Settings), full
+width, fixed size, draggable vertically only. The keys, the ten
+transport buttons and the two faders sit in the body's own holes, window
+and slots; the three monitor rects stay blank.
+
+### Bodies and assets
+
+- `assets/midi/chassis-black.png` (2560×1440 RGBA) and
+  `assets/midi/chassis-white.png` (2720×1536 RGBA) — the user's new
+  bodies, leather texture, gold-ringed right pill panel, metronome
+  glyph under the BPM display, red left slot. Both are alpha (the
+  window, holes and slots are genuinely transparent).
+- **Stored as `.png.b64` text, not binary.** The repo's push tooling
+  carries text only (UTF-8, ≤ 16 MiB per snapshot), so the PNGs are
+  base64 text files (`chassis-black.png.b64`, `chassis-white.png.b64`,
+  ~6.5 MB together), decoded at first use by the hand-rolled `decode_b64`
+  in `src/ui/midi_body.rs` (copied from the fonts precedent in
+  `src/fonts.rs` — no new dependency), then decoded as PNG by the
+  `png` crate (pattern copied from `src/icons/logo.rs`).
+- Geometry in `src/ui/midi_body.rs` is measured from the PNGs' own alpha
+  channels (chassis-relative fractions, per body — the two bodies agree
+  within 0.2 %, but each has its own table): chassis aspect **2.785**;
+  holes at x 5.0 / 10.9 / 39.4 / 45.0 / 50.6 / 61.5 / 67.6 / 75.5 / 81.1 /
+  95.1 % of chassis width, centre y 12.1 % of chassis height, diameter
+  2.9 % of chassis width; window x 17.8–95.1 %, y 26.7–87.2 % (black) /
+  26.4–91.0 % (white — the white window is deeper); monitor rects at
+  22.2 / 55.9 / 88.0 %; slots at 4.7 / 11.1 %.
+- Panel limits: **max = 0.75 × screen height** (panel top ~25 % from the
+  screen top), **min = 0.28 × chassis height** (only the top control
+  strip visible). The bar band stays as the grab handle (no buttons in
+  it); the buttons live in the holes.
+
+### Behaviour
+
+- **Settings:** `midiBody` (0 black / 1 white, default black) in
+  `Settings`, picked in Settings → "MIDI keyboard body:" (right after
+  "Theme:"). `keyWidth` (0.0 = auto, else 1.0–8.0 U) in `Settings`.
+- **Keys:** the piano rect is the body's window. 19 white keys visible
+  (auto width = window / 19), black keys at the 19-key prototype's
+  offsets by degree (C# −0.055, D# +0.055, F# −0.075, G# 0, A# +0.075 ×
+  white-key width). No pinch-to-zoom in the panel (the keyboard in
+  pickers keeps its zoom). Key height fixed; key width adjustable via a
+  **Key Width knob** in the settings strip (v = 0 → Auto, else
+  1 + v×7 U, double-tap resets to Auto). Horizontal drag scrolls
+  octaves (fling kept); the octave range is the app's own (MIDI 0–119,
+  10 octaves). Frame shadows over the keys' edges (top α 0.92→0 over
+  64.8 % of key height, left 0.44 white keys α 0.5→0, right 0.28 widths
+  α 0→0.32, bottom 0.8 % α 0→0.5) so keys slide under the bezel.
+- **Buttons:** all ten use the v14 glass disc (`paint_transport_disc`,
+  buttons row 1.40 / 0.060), icons = the app's own from `src/icons.rs`
+  (Mixer, KeyboardSettings, Record, Rewind, Play/Stop, Knob, SoloClip,
+  Undo, Redo, Hide), icons only, no captions. Press = sink into the
+  hole (0.10·r down, +0.045·r when latched) with the v14 spring; a
+  latched toggle stays half-sunk with an LED glow under the glass
+  (REC = record colour when armed, PLAY = white while playing).
+  The socket well and inner shadow come from the body image itself.
+- **Monitors:** all three rects blank/empty, no content. The BPM rect
+  (55.9 %) and the RAM rect (88.0 %) keep **invisible tap targets**
+  (tempo editor, performance) so tempo/performance stay reachable; the
+  22.2 % rect has no tap target. The scale name, BPM tempo text and the
+  RAM/CPU meters drawing are removed (they would cover the blank
+  rects). The `hardware_meters` setting is kept (dead for now) — it
+  matters again when the monitors are built.
+- **Faders:** `v_fader` in `src/ui/widgets/slider.rs` — the same drag law
+  and track geometry as `v_slider`, but skeuomorphic paint: no groove
+  rect (the body's own slot is the background), a thin channel-coloured
+  fill line, and a gunmetal cap (drop shadow, vertical shading, top
+  highlight, grip ridges, bright indicator line). PITCH (param 4)
+  springs back to 0.5 on release; MOD (param 8, CC 1) stays. Labels
+  MOD/PITCH in the top 0.75 U. The faders always show when the slots
+  are visible.
+- **Pitch/mod toggle removed:** `Part::Wheels`, `Shown.wheels`,
+  `KeyboardSettings.wheels`, `KeyboardSettingsAction::Wheels` and
+  `Settings.show_wheels` are all gone. The body always shows the slots,
+  so a toggle that hides them would be a bug. The strip's Key Width
+  knob takes the Wheels slot 1:1, so the strip control counts are
+  unchanged.
+- **GENERATE kept in the bar band** (right-aligned, piano-roll only).
+  Dropping it would have made Generate unreachable (its only entry is
+  the transport bar). A button in the bar band still takes its tap
+  while drags resize.
+- **MOD/PITCH slot order: MOD left, PITCH right, like the app.** The
+  spec's words and numbers contradicted each other (it said "MOD left
+  at 11.1 %, PITCH right at 4.7 %" — but 11.1 % is the right slot and
+  4.7 % the left). The implementation follows the words, the app's own
+  labels, and the settled 2026-11-23 order (MOD left / PITCH right).
+  If the numbers were meant literally, it is a one-line swap in
+  `src/ui/midi_body.rs` (`slot_mod_x` ↔ `slot_pitch_x`).
+- **Default panel height stays 5.0 U** (the app's existing default).
+  At 5 U only a sliver of the keys is visible (the window's top 48 pt
+  on the test screen); on the POCO the default is below the panel min,
+  so it clamps up to the min. The user pulls the panel up to play.
+  Whether the default should be taller is an open product question.
+
+### Files changed (one commit)
+
+`assets/midi/chassis-black.png.b64`, `assets/midi/chassis-white.png.b64`,
+`src/ui/midi_body.rs` (new), `src/ui/mod.rs`, `src/settings.rs`,
+`src/ui/settings_tab.rs`, `src/ui/panel_resize.rs`,
+`src/ui/picker_preview.rs`, `src/ui/keyboard.rs`,
+`src/ui/keyboard_settings.rs`, `src/ui/views/keyboard_settings.rs`,
+`src/ui/widgets/slider.rs`, `src/ui/wheels.rs`, `src/ui/main_screen.rs`,
+`src/ui/chord_keyboard.rs`, `src/ui/views/drum_editor.rs`,
+`src/app/panel.rs`, `src/app.rs`, `src/app/keys.rs`,
+`src/app/tests/keyboard_state.rs`, `src/app/tests/editor_wiring.rs`,
+`src/app/tests/chrome.rs`, `REDESIGN.md` (this file).
+
+### CI note
+
+The test job on the previous HEAD (`390f3e11`) was already red (exit
+101, unknown which test; the user deferred that fix). This piece's tests
+were rewritten for the new layout (Rig constants, fader/chord/two-rows
+tests, backdrop test, velocity 108 → 20 at the default panel). If the
+new run is red, check whether the failure is one of this piece's tests
+or the pre-existing unknown one — do not fix the pre-existing failure
+unless it is clearly caused by this change. Do NOT run the Android
+workflow until CI is green.
+
+### Next step
+
+The user's phone verdict on this panel (seating, fader feel, key width,
+default height). Then, when they say so: the monitors (Tempo + RAM,
+§11's blank rects — style reference `index_2_7v0k.html`, synth OLED,
+to be built better), and Piece 2 (the Toggle) once the icon-pack
+prototype is approved.

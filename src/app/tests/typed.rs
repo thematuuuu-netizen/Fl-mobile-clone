@@ -187,7 +187,7 @@ fn typed_notes_while_rec_is_on_take_the_touched_keys_path() {
     rig.type_key(Key::C, true);
     rig.type_key(Key::C, false);
     let typed = rig.take();
-    assert_eq!(touched, ["NoteOn 1 52 108", "NoteOff 1 52"]);
+    assert_eq!(touched, ["NoteOn 1 52 20", "NoteOff 1 52"]);
     assert_eq!(typed, ["NoteOn 1 52 89", "NoteOff 1 52"]);
     assert!(rig.app.recording(), "a note neither stops nor disarms");
 }

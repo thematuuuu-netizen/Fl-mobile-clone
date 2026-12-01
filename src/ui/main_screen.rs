@@ -24,9 +24,9 @@ use crate::ui::ctrl_menu::Touch;
 use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines};
 use crate::ui::focus;
 use crate::ui::keyboard_settings::{
-    KeyboardMode, PANEL_H, keys_rect, knob_rects, panel_target, panel_tick, piano_rect, strip_rect,
-    wheel_rects,
+    KeyboardMode, PANEL_H, knob_rects, panel_target, panel_tick, strip_rect,
 };
+use crate::ui::midi_body::{self, MidiBody};
 use crate::ui::mini_mixer::{self, RowKind};
 use crate::ui::panel_resize::{self, PanelGrab, Sizes, Zone};
 use crate::ui::piano_roll::notes::{GridSize, Snap};
@@ -34,10 +34,9 @@ use crate::ui::preview::ClipKey;
 use crate::ui::region::{self, TimeRange};
 use crate::ui::sample_row;
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
-use crate::ui::tempo::transport_bpm_text;
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RULER_H, RangeRuler, RangeSelect};
 use crate::ui::track_menu::{TrackOp, track_menu};
-use crate::ui::transport_extras::{self, Load, RamReadout, SystemMemory};
+use crate::ui::transport_extras::{RamReadout, SystemMemory};
 use crate::ui::views::{AppCtx, MenuTab, Nav, Overlay, View};
 use crate::ui::widgets;
 use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, wheels};
@@ -77,19 +76,10 @@ const PLUS_LEN: f32 = 1.12;
 const ADD_GAP: f32 = 0.75;
 /// Room for the `+` below the last row: the gap, the circle, and the gap again below it.
 const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
-/// One slot of the transport bar, b.
-const SLOT_W: f32 = 1.75;
-/// The CONTROL button's slot in the centre group.
-const CTRL_SLOT: f32 = 4.0;
-/// The transport's row line, the scale name and a disabled icon: `text` at these alphas.
-const DIVIDER_ALPHA: f32 = 0.18;
-const SCALE_ALPHA: f32 = 0.6;
+/// A disabled icon: `text` at this alpha.
 const DISABLED_ALPHA: f32 = 0.25;
-/// The vertical dividers: fainter than the row line.
-const VERTICAL_DIVIDER_ALPHA: f32 = 0.12;
-/// The ring's radius (Play's, Mixer's, keyboard settings') and a lit button's disc radius, in slots (b).
+/// A glass hole button's disc radius, in hole diameters (the v14 glass disc sits inside its socket).
 const PLAY_RING: f32 = 0.4;
-const LIT_R: f32 = 0.375;
 /// A hovered transport button's colours, × this.
 const HOVER_GAIN: f32 = 1.25;
 /// A caption's inset from each side of its slot.
@@ -249,10 +239,10 @@ pub struct Bands {
 }
 
 /// Splits a screen `screen_h` points tall into the four bands for a UI unit of `u` points and a keyboard panel (the
-/// transport bar of `rows` rows over the keys) `panel_h` points tall, at the screen's bottom (the panel's height is its
+/// one-row transport bar over the keys) `panel_h` points tall, at the screen's bottom (the panel's height is its
 /// preferred height, animated).
-pub fn band_layout(screen_h: f32, u: f32, panel_h: f32, rows: u8) -> Bands {
-    let bar = u * TRANSPORT_H * f32::from(rows);
+pub fn band_layout(screen_h: f32, u: f32, panel_h: f32) -> Bands {
+    let bar = u * TRANSPORT_H;
     let transport = Rangef::new(screen_h - panel_h, screen_h - panel_h + bar);
     let keyboard = Rangef::new(transport.max, screen_h);
     let ruler = Rangef::new(0.0, u * RULER_H);
@@ -332,8 +322,6 @@ pub struct ScreenInput<'a> {
     pub preview: Option<ClipKey>,
     /// The current track has a current clip: SOLO CLIP shows.
     pub can_preview: bool,
-    /// The song scale's name, while it is not Chromatic ([`scale_name`]).
-    pub scale_name: Option<&'a str>,
     /// The sample row's values while it replaces the keyboard ([`sample_row::current`]: the selected channel's main
     /// lane is audio and a clip is current).
     pub sample_row: Option<sample_row::Row>,
@@ -345,9 +333,9 @@ pub struct ScreenInput<'a> {
     /// The keys are a piano (`Classic`, `Scale`, or an automation lane's piano), which may show a second row; false
     /// for the chord kinds, whose keyboard the piano stands in for in one row.
     pub piano: bool,
-    /// An overlay lies over the pointer ([`crate::ui::views::covered`]): no resize grab or wheel zoom starts there.
+    /// An overlay lies over the pointer ([`crate::ui::views::covered`]): no resize grab starts there.
     pub covered: bool,
-    /// The current channel's MOD (CC 1) and PITCH values, which the wheels show.
+    /// The current channel's MOD (CC 1) and PITCH values, which the faders show.
     pub wheels: [f32; 2],
     /// The chord keyboard replaces the piano (kinds `Chords` and `Strum` on a notes channel), playing this.
     pub chords: Option<chord_keyboard::ChordInput<'a>>,
@@ -365,26 +353,30 @@ pub struct Regions {
     /// The rack at its slide ([`crate::ui::rack::rack_rect`]): just past the area's right edge while closed.
     pub rack: Rect,
     pub transport: Rect,
-    /// The keys' area (the pads', the sample row's): the keyboard band, less the settings strip while that is open
-    /// ([`Self::with_strip`]).
+    /// The keys' area (the pads', the sample row's): the panel's lower band, under the bar band — the chassis below
+    /// the bar, holding the window (see `window`).
     pub keyboard: Rect,
-    /// The keyboard settings strip, under the transport bar: 3 or 6.25 U tall while open, none when closed.
+    /// The body's window, where the keys sit: the chassis-relative window rect of the body in use ([`Self::with_strip`]
+    /// refines it with the real body; [`Self::sized`] takes the default body's).
+    pub window: Rect,
+    /// The keyboard settings strip, floating over the window's top: 3 or 6.25 U tall while open, none when closed.
     pub strip: Rect,
-    /// The CONTROL button, for anchoring its menu.
+    /// The CONTROL button, for anchoring its menu: the CONTROL hole.
     pub ctrl: Rect,
 }
 
 impl Regions {
     /// The regions of `screen` with the keyboard panel at its default height, [`PANEL_H`] U, under a one-row bar.
     pub fn new(screen: Rect, m: &Metrics) -> Self {
-        let c = panel_resize::collapsed(1, m);
-        Self::sized(screen, panel_target(PANEL_H, screen.height(), c, m), 1, m)
+        let c = panel_resize::collapsed(m);
+        Self::sized(screen, panel_target(PANEL_H, screen, m), m)
     }
 
-    /// The regions of `screen` with the keyboard panel `panel_h` points tall under a transport bar of `rows` rows
-    /// ([`panel_target`], [`band_layout`]).
-    pub fn sized(screen: Rect, panel_h: f32, rows: u8, m: &Metrics) -> Self {
-        let bands = band_layout(screen.height(), m.u(1.0), panel_h, rows);
+    /// The regions of `screen` with the keyboard panel `panel_h` points tall under a one-row transport bar
+    /// ([`panel_target`], [`band_layout`]). The body is the default (black): [`Self::with_strip`] refines the
+    /// window and CONTROL for the body in use.
+    pub fn sized(screen: Rect, panel_h: f32, m: &Metrics) -> Self {
+        let bands = band_layout(screen.height(), m.u(1.0), panel_h);
         let band = |y: Rangef| {
             Rect::from_x_y_ranges(
                 screen.x_range(),
@@ -394,7 +386,7 @@ impl Regions {
         let transport = band(bands.transport);
         let keyboard = band(bands.keyboard);
         let area = band(Rangef::new(bands.ruler.min, bands.tracks.max));
-        let row1 = transport.with_max_y(transport.top() + m.u(TRANSPORT_H));
+        let panel = Rect::from_min_max(transport.min, keyboard.max);
         Self {
             screen,
             area,
@@ -402,19 +394,21 @@ impl Regions {
             rack: crate::ui::rack::rack_rect(area, 0.0, crate::metrics::is_portrait(screen), m),
             transport,
             keyboard,
+            window: midi_body::window_rect(panel, MidiBody::Black),
             strip: strip_rect(transport, 0.0, m),
-            ctrl: transport_slot(row1, CTRL_SLOT, m),
+            ctrl: midi_body::hole_rects(panel, MidiBody::Black)[5],
         }
     }
 
-    /// The regions with the keyboard settings strip `strip_h` U tall (0: closed): it sits in the bottom panel under the
-    /// transport bar and the keys start below it.
-    pub fn with_strip(self, strip_h: f32, m: &Metrics) -> Self {
+    /// The regions with the keyboard settings strip `strip_h` U tall (0: closed) for the body `body`: the strip
+    /// floats over the window's top, full window width, and never takes the keys' room — the keyboard band and the
+    /// window stay as they are ([`strip_rect`]). The window and CONTROL take the body's geometry.
+    pub fn with_strip(self, strip_h: f32, body: MidiBody, m: &Metrics) -> Self {
         let panel = Rect::from_min_max(self.transport.min, self.keyboard.max);
-        let strip = strip_rect(self.transport, strip_h, m);
         Self {
-            keyboard: keys_rect(panel, strip),
-            strip,
+            window: midi_body::window_rect(panel, body),
+            strip: strip_rect(midi_body::window_rect(panel, body), strip_h, m),
+            ctrl: midi_body::hole_rects(panel, body)[5],
             ..self
         }
     }
@@ -429,6 +423,7 @@ impl Regions {
             rack: self.rack.with_max_y(self.screen.bottom()),
             transport: self.transport.translate(down),
             keyboard: self.keyboard.translate(down),
+            window: self.window.translate(down),
             strip: self.strip.translate(down),
             ctrl: self.ctrl.translate(down),
             ..self
@@ -457,15 +452,13 @@ pub struct MainScreen {
     /// The keyboard panel's height in points as last drawn, on its way to the preferred height ([`Self::panel_h`]);
     /// `None` before the first frame.
     pub(crate) panel: Option<f32>,
-    /// The transport bar's rows as last laid out ([`bar_rows`]); 0 before the first frame, which counts as one.
-    pub(crate) rows: u8,
     /// The hand resize, tap toggle and scroll zone over the bar and the strip, with the keys' fling.
     pub(crate) grab: PanelGrab,
     /// Where the grab may start: the last drawn bar and strip (none while the panel is hidden).
     zone: Option<Zone>,
-    /// This frame's grab, before the layout ([`Self::grab`]): its scroll and zoom move the keys.
+    /// This frame's grab, before the layout ([`Self::grab`]): its scroll moves the keys.
     grabbed: panel_resize::Grabbed,
-    /// The piano's scroll and zoom, which the scroll zone moves; both rows share it.
+    /// The piano's scroll, which the scroll zone moves; both rows share it.
     pub(crate) keys_view: keyboard::KeyView,
     /// Initial centering waits until the piano has a visible viewport.
     keys_initialized: bool,
@@ -474,7 +467,7 @@ pub struct MainScreen {
     keys_owner: Option<i32>,
     /// The chord keyboard's fingers, voices and highlights.
     pub(crate) chords: chord_keyboard::ChordKeyboard,
-    /// PITCH's last move left it off 0.5: a frame without the wheels springs it back ([`Self::pitch_back`]).
+    /// PITCH's last move left it off 0.5: a frame without the faders springs it back ([`Self::pitch_back`]).
     pitch_bent: bool,
     /// REC: toggled by its button; the app disarms it at any stop.
     pub armed: bool,
@@ -505,9 +498,7 @@ pub struct MainScreen {
     pub(crate) region: RangeSelect,
     knob: PlayheadKnob,
     ram: RamReadout,
-    /// The shared performance data's smoothed load, for the `CPU` meter; the app sets it every frame.
-    pub meter: Load,
-    /// The CPU/RAM readout was tapped: the app opens PROJECT scrolled to the Performance block, once.
+    /// The RAM monitor was tapped: the app opens PROJECT scrolled to the Performance block, once.
     pub performance_tap: bool,
     /// The keyboard panel (transport bar and keyboard) is hidden: the transport's ↘ hid it, and the `↖` shows it
     /// again ([`Self::show_keyboard_button`]).
@@ -1290,9 +1281,16 @@ impl MainScreen {
         *self.panel.insert(h)
     }
 
-    /// c, the collapsed panel's height in points: the transport bar alone, as last laid out.
+    /// c, the collapsed panel's height in points: the transport bar alone.
     pub fn collapsed(&self, m: &Metrics) -> f32 {
-        panel_resize::collapsed(self.rows.max(1), m)
+        panel_resize::collapsed(m)
+    }
+
+    /// Polls the RAM readout once a second, for the performance monitor's `App memory`: the transport no longer draws
+    /// the CPU/RAM meters (the monitor rects stay blank), so the poll moved here from `transport` — the app calls it
+    /// from [`update_performance`](crate::app::App::update_performance) before reading [`Self::ram_text`].
+    pub fn poll_ram(&mut self, now: f64) {
+        self.ram.poll(now);
     }
 
     /// The channel of id `id` is current: the channel that was current keeps the piano's view, and `id`'s last one
@@ -1321,27 +1319,22 @@ impl MainScreen {
     /// The hand resize of the keyboard panel, before the frame's layout: a grab on the last drawn bar or strip sets the
     /// height at once, so the frame lays the panel out where the finger is; let go, it settles by
     /// [`panel_resize::released`], returned for the settings. `covered`: an overlay other than the rack and the strip
-    /// is open (the rack never lies over the bar). Its scroll and zoom move the keys in the chrome.
-    pub fn grab(
-        &mut self,
-        ui: &egui::Ui,
-        m: &Metrics,
-        covered: bool,
-        screen_h: f32,
-    ) -> Option<Sizes> {
+    /// is open (the rack never lies over the bar). Its scroll moves the keys in the chrome; the panel never zooms.
+    pub fn grab(&mut self, ui: &egui::Ui, m: &Metrics, covered: bool, screen: Rect) -> Option<Sizes> {
         let zone = self.zone.clone().filter(|_| !self.panel_hidden)?;
-        let grabbed = self.grab.track(ui, &zone, covered, m);
+        let grabbed = self.grab.track(ui, &zone, covered, m, false);
         self.grabbed = grabbed;
         let h = self.panel?;
+        let limits = panel_resize::limits(screen);
         let c = self.collapsed(m);
         if grabbed.grow != 0.0 {
-            self.panel = Some((h + grabbed.grow).clamp(c, panel_resize::full(screen_h, c, m)));
+            self.panel = Some((h + grabbed.grow).clamp(limits.0, limits.1));
             ui.ctx().request_repaint();
         }
         let last_dy = grabbed.released?;
         Some(Sizes::settled(
-            panel_resize::released(h, last_dy, c, screen_h, m),
-            c,
+            panel_resize::released(h, last_dy, limits, c, m),
+            limits.0,
         ))
     }
 
@@ -1353,35 +1346,32 @@ impl MainScreen {
         m: &Metrics,
         input: ScreenInput,
         regions: &Regions,
-        wheels: bool,
         actions: &mut ScreenActions,
     ) {
-        // The scroll zone leaves out the wheels' column while they show.
-        let wheels_w = if wheels { m.u(4.0) } else { 0.0 };
-        // The strip's knobs take their own drags (`Velocity`, and `Timing` in Chords).
-        let knobs = match input.chords {
-            Some(c) if !input.pads && input.sample_row.is_none() => {
-                let mode = if c.strum {
-                    KeyboardMode::Strum
-                } else {
-                    KeyboardMode::Chords
-                };
-                knob_rects(regions.strip, true, mode, m)
-            }
-            _ => Vec::new(),
+        // The strip's knobs take their own drags (`Key Width` on a notes channel, and `Velocity` and `Timing` in
+        // Chords) — so a drag starting on one never starts a resize or a scroll.
+        let knobs = if !input.pads && input.sample_row.is_none() {
+            let mode = match input.chords {
+                Some(c) if c.strum => KeyboardMode::Strum,
+                Some(_) => KeyboardMode::Chords,
+                None => KeyboardMode::Classic,
+            };
+            knob_rects(regions.strip, true, mode, m)
+        } else {
+            Vec::new()
         };
         let zone = Zone {
             bar: regions.transport,
             strip: regions.strip,
             knobs,
-            scroll_left: regions.transport.left() + wheels_w,
         };
         if panel_resize::tap(ui, &zone, m) && actions.panel_sizes.is_none() {
             let s = input.settings;
-            let (screen_h, c) = (regions.screen.height(), self.collapsed(m));
+            let limits = panel_resize::limits(regions.screen);
+            let c = self.collapsed(m);
             let (preferred, recent) = (m.u(s.preferred_kbd_size), m.u(s.recent_kbd_size));
-            let h = panel_resize::toggled(preferred, recent, c, screen_h, m);
-            actions.panel_sizes = Some(Sizes::settled(h, c));
+            let h = panel_resize::toggled(preferred, recent, limits, c, m);
+            actions.panel_sizes = Some(Sizes::settled(h, limits.0));
         }
         self.zone = Some(zone);
     }
@@ -1397,22 +1387,22 @@ impl MainScreen {
         actions: &mut ScreenActions,
     ) {
         let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
-        let shown = wheels_shown(input, regions.keyboard, cx.m);
-        keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(regions.keyboard), cx);
-        self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
+        let body = MidiBody::from_id(input.settings.midi_body);
+        let faders = faders_shown(panel, body, input, cx.m);
+        keyboard::panel_backdrop(ui.painter(), panel, body, cx);
+        self.zone_and_tap(ui, cx.m, input, regions, actions);
         let grabbed = std::mem::take(&mut self.grabbed);
         self.transport(ui, regions, cx, input, actions);
         let underline = (input.tracks.iter().find(|t| t.channel == input.selected))
             .map_or(cx.theme.colors.text, |t| channel_color(t.hue, cx.theme));
         let ink = underline.to_color32();
-        // The chord keyboard, while it shows instead of the piano (a keys area exactly 0 tall hides it).
+        // The chord keyboard, while it shows instead of the piano (a window exactly 0 tall hides it).
         let chords = input.chords.filter(|_| {
-            !input.pads && input.sample_row.is_none() && regions.keyboard.height() != 0.0
+            !input.pads && input.sample_row.is_none() && regions.window.height() != 0.0
         });
         match chords {
             Some(chords) => {
-                let rect =
-                    chord_keyboard::chord_rect(regions.keyboard, input.settings.show_wheels, cx.m);
+                let rect = chord_keyboard::chord_rect(regions.window, cx.m);
                 if chords.editor {
                     // The strips shrink to the bottom; the editor edits the target strip's chord from the keys' top
                     // down, under the strips, which are drawn over it and take the touches there first. It shows the
@@ -1432,6 +1422,12 @@ impl MainScreen {
                     let notes = self.chords.show(ui, cx, rect, underline, chords);
                     actions.chord_notes.extend(notes);
                 }
+                // The keys slide under the window's bezel: the frame shadows over them (a strip is a white key here).
+                keyboard::frame_shadows(
+                    ui.painter(),
+                    rect,
+                    rect.width() / crate::song::chords::STRIPS as f32,
+                );
             }
             None => actions.chord_notes = self.chords.release_all(),
         }
@@ -1439,28 +1435,37 @@ impl MainScreen {
             _ if input.pads => {}
             _ if chords.is_some() => {}
             Some(row) => {
-                actions.sample_row = sample_row::show(ui, cx, regions.keyboard, ink, row);
+                actions.sample_row = sample_row::show(ui, cx, regions.window, ink, row);
             }
             None => {
-                let rect = piano_rect(regions.keyboard, shown, cx.m);
+                let rect = regions.window;
+                // The key width: the setting's, or auto — the window fits 19 white keys — clamped to the app's
+                // 1..=8 U.
+                let auto = rect.width() / (19.0 * cx.m.u(1.0));
+                self.keys_view.white_w = if input.settings.key_width == 0.0 {
+                    auto
+                } else {
+                    input.settings.key_width
+                }
+                .clamp(1.0, 8.0);
                 if !self.keys_initialized && rect.is_positive() {
                     let middle_c = keyboard::slots(0..=59, None) + 0.5;
                     self.keys_view.left =
                         middle_c - rect.width() / (2.0 * cx.m.u(self.keys_view.white_w));
                     self.keys_initialized = true;
                 }
-                // The second row shows over a keys area taller than 3.25 U.
+                // The second row shows over a window taller than 3.25 U.
                 let piano = keyboard::Piano {
                     rect,
                     two_rows: keyboard::second_row(
                         input.piano,
                         input.settings.show_two_rows,
-                        regions.keyboard,
+                        regions.window,
                         cx.m,
                     ),
                     view: self.keys_view,
                 };
-                // The scroll zone's moves, kept in range for the layout shown.
+                // The scroll zone's moves, kept in range for the layout shown (no zoom: the panel never zooms).
                 self.keys_view = piano.moved(grabbed.scroll, grabbed.zoom, cx.m);
                 let piano = keyboard::Piano {
                     view: self.keys_view,
@@ -1468,13 +1473,19 @@ impl MainScreen {
                 };
                 actions.keys =
                     keyboard::keyboard(ui, piano, cx, ink, input.settings, input.keyboard);
+                // The keys slide under the window's bezel: the frame shadows over them.
+                keyboard::frame_shadows(
+                    ui.painter(),
+                    rect,
+                    cx.m.u(self.keys_view.white_w),
+                );
                 if !input.keyboard.enabled {
                     self.master_notice(ui, cx, rect, input.covered);
                 }
             }
         }
-        if shown {
-            let rects = wheel_rects(regions.keyboard, cx.m);
+        if faders {
+            let rects = midi_body::slot_rects(panel, body, cx.m);
             let enabled = input.keyboard.enabled;
             actions.wheels = wheels::wheels(ui, cx, rects, ink, input.wheels, enabled);
             if let Some(&(_, v)) = (actions.wheels.moves.iter()).rfind(|m| m.0 == wheels::PITCH) {
@@ -1804,9 +1815,12 @@ impl MainScreen {
         result.selected.map(|kind| (at, kind))
     }
 
-    /// The transport bar, its buttons in the slots of [`transport_slots`]. Sets REWIND's click, the navigation its
-    /// buttons ask for (the transport's before any other), the `Undo` / `Redo` step and the SOLO CLIP click, and a tap
-    /// on the CPU/RAM readout ([`ScreenActions::performance`]).
+    /// The transport bar: the ten buttons in the body's holes ([`midi_body::hole_rects`]), glass, icons only — no
+    /// captions, no dividers, no scale name, no BPM text, no meters drawing (the three monitor rects stay blank, see
+    /// below). Sets REWIND's click, the navigation its buttons ask for (the transport's before any other), the `Undo` /
+    /// `Redo` step and the SOLO CLIP click. GENERATE (PR #87) stays in the bar band, right-aligned, piano-roll only.
+    /// The BPM and RAM monitors are blank but keep their taps: the BPM rect opens the TempoEditor, the RAM rect opens
+    /// PROJECT scrolled to the Performance block ([`ScreenActions::performance`]).
     fn transport(
         &mut self,
         ui: &mut egui::Ui,
@@ -1817,81 +1831,50 @@ impl MainScreen {
     ) {
         let rect = regions.transport;
         let (c, m) = (&cx.theme.colors, cx.m);
-        // Its `controlFill` is the keyboard panel's backdrop ([`keyboard::panel_backdrop`]).
         let text = c.text.to_color32();
-        let top = rect.top() - regions.screen.top();
-        let meters = input.settings.hardware_meters;
-        let slots = transport_slots(rect, top, meters, input.can_preview, m);
-        for &divider in &slots.dividers {
-            let vertical = divider.height() > divider.width();
-            let alpha = if vertical {
-                VERTICAL_DIVIDER_ALPHA
-            } else {
-                DIVIDER_ALPHA
-            };
-            ui.painter()
-                .rect_filled(divider, 0.0, text.gamma_multiply(alpha));
-        }
+        let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
+        let body = MidiBody::from_id(input.settings.midi_body);
+        let holes = midi_body::hole_rects(panel, body);
+        let monitors = midi_body::monitor_rects(panel, body);
         let button = |ui: &mut egui::Ui, name: &str, slot, look: BarButton| {
             bar_button(ui, cx, Id::new(("transport", name)), slot, look)
         };
         let mut nav = None;
 
-        // Left: mixer and keyboard settings, in Play's ring (issue #41: without the rings they did not read as
-        // buttons), lit while their view or strip shows; the scale name after them.
+        // The holes, left to right: Mixer, Channel Settings, REC, REWIND, Play, CONTROL, SOLO CLIP, Undo, Redo,
+        // expand (↘). All glass, icons only; a latched toggle sits half-sunk with an LED under its glass (see
+        // `paint_bar_button`).
         let mixer = BarButton::icon(IconId::Mixer)
             .lit(input.view == View::Mixer)
-            .ring();
-        if button(ui, "mixer", slots.mixer, mixer).clicked() {
+            .glass();
+        if button(ui, "mixer", holes[0], mixer).clicked() {
             nav = Some(Nav::Show(View::Mixer));
         }
         let strip = BarButton::icon(IconId::KeyboardSettings)
             .lit(regions.strip.height() > 0.0)
-            .ring();
-        if button(ui, "keyboard_settings", slots.keys, strip).clicked() {
+            .glass();
+        if button(ui, "keyboard_settings", holes[1], strip).clicked() {
             nav = Some(Nav::Toggle(Overlay::KeyboardSettings));
         }
-        // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, at the scale room's right end: it opens the
-        // roll's `Generate` panel.
-        let generate = slots
-            .generate
-            .filter(|_| matches!(input.view, View::PianoRoll(_)));
-        if let Some(at) = generate {
-            let look = BarButton::icon(IconId::Randomize).caption("GENERATE");
-            actions.generate = button(ui, "generate", at, look).clicked();
-        }
-        if let Some(name) = input.scale_name {
-            // No control: a tap there is a tap on the empty bar. Its room ends where GENERATE's starts.
-            let font = m.font_id(FontSize::Pt8);
-            let ink = text.gamma_multiply(SCALE_ALPHA);
-            let painter = ui.painter();
-            let room = generate.map_or(slots.scale, |at| slots.scale.with_max_x(at.left()));
-            widgets::truncated(painter, room, Align2::LEFT_CENTER, name, font, ink, 5);
-        }
-
-        // Centre group: REC, REWIND, play, tempo, CONTROL.
-        // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
-        let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
+        // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour and it sits latched.
+        let rec = bar_response(ui, Id::new(("transport", "REC")), holes[2], false);
         if rec.clicked() {
             self.armed = !self.armed;
         }
-        let look = BarButton::icon(IconId::Record).caption("REC").glass();
-        paint_bar_button(
-            ui,
-            cx,
-            &rec,
-            slots.rec,
-            look.ink(self.armed.then_some(RECORD_COLOR)),
-        );
+        let look = BarButton::icon(IconId::Record)
+            .glass()
+            .lit(self.armed)
+            .ink(self.armed.then_some(RECORD_COLOR));
+        paint_bar_button(ui, cx, &rec, holes[2], look);
         let armed = self.armed;
         rec.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, armed, "Arm recording")
         });
-        let rewind = BarButton::icon(IconId::Rewind).caption("REWIND").glass();
-        actions.rewind |= button(ui, "REWIND", slots.rewind, rewind).clicked();
-        // Play: a glass disc of radius 0.4 b, tinted in the accent — the transport's one primary
-        // button (prototype v14); a stop square while playing.
-        let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
+        let rewind = BarButton::icon(IconId::Rewind).glass();
+        actions.rewind |= button(ui, "REWIND", holes[3], rewind).clicked();
+        // Play: a glass disc of radius 0.4 hole diameters, tinted in the accent — the transport's one primary
+        // button (prototype v14); a stop square while playing, latched while playing.
+        let play = bar_response(ui, Id::new(("transport", "play")), holes[4], false);
         if play.clicked() {
             self.playing = !self.playing;
         }
@@ -1904,60 +1887,72 @@ impl MainScreen {
             ui,
             cx,
             &play,
-            slots.play,
-            BarButton::icon(icon).glass().tint(c.accent),
+            holes[4],
+            BarButton::icon(icon).glass().tint(c.accent).lit(self.playing),
         );
-        let bpm = BarButton::default().caption("BPM");
-        if button(ui, "BPM", slots.bpm, bpm).clicked() {
-            nav = Some(Nav::Toggle(Overlay::TempoEditor));
-        }
-        let font = m.font_id(FontSize::Pt12);
-        let bpm = transport_bpm_text(input.bpm);
-        let tempo = content_rect(slots.bpm, true, m).center();
-        (ui.painter()).text(tempo, Align2::CENTER_CENTER, bpm, font, text);
-        let control = BarButton::icon(IconId::Knob).caption("CONTROL");
-        if button(ui, "CONTROL", slots.control, control).clicked() {
+        let control = BarButton::icon(IconId::Knob).glass();
+        if button(ui, "CONTROL", holes[5], control).clicked() {
             nav = Some(Nav::Toggle(Overlay::CtrlMenu));
         }
 
-        // SOLO CLIP while the current track has a current clip: lit, and uncaptioned, while on.
+        // SOLO CLIP while the current track has a current clip: latched while on.
         if input.can_preview {
             let on = input.preview.is_some();
-            let caption = if on { "" } else { "SOLO CLIP" };
-            let solo = BarButton::icon(IconId::SoloClip).caption(caption).lit(on);
-            actions.preview = button(ui, "SOLO CLIP", slots.solo, solo).clicked();
+            let solo = BarButton::icon(IconId::SoloClip).glass().lit(on);
+            actions.preview = button(ui, "SOLO CLIP", holes[6], solo).clicked();
         }
 
-        // Right: Undo and Redo always, greyed and deaf while there is nothing to step; the meters; ↘.
+        // Undo and Redo always, greyed and deaf while there is nothing to step.
         let (can_undo, can_redo) = input.history;
         for (slot, name, icon, can, step) in [
-            (slots.undo, "Undo", IconId::Undo, can_undo, Step::Undo),
-            (slots.redo, "Redo", IconId::Redo, can_redo, Step::Redo),
+            (holes[7], "Undo", IconId::Undo, can_undo, Step::Undo),
+            (holes[8], "Redo", IconId::Redo, can_redo, Step::Redo),
         ] {
-            if button(ui, name, slot, BarButton::icon(icon).enabled(can)).clicked() {
+            if button(ui, name, slot, BarButton::icon(icon).glass().enabled(can)).clicked() {
                 actions.step = Some(step);
             }
         }
-        if let Some(slot) = slots.meters {
-            let now = ui.input(|i| i.time);
-            self.ram.poll(now);
-            // The readout reads the memory on frames only.
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
-            transport_extras::meters(ui.painter(), cx, slot, self.meter.smoothed, self.ram.text());
-            if ui
-                .interact(slot, Id::new(("transport", "meters")), Sense::click())
-                .clicked()
-            {
-                self.performance_tap = true;
-                nav = Some(Nav::Open(Overlay::MainMenu(MenuTab::Project)));
-            }
-        }
         // It only hides the keyboard panel, in every view; the `↖` brings it back. The view and the overlays stay.
-        if button(ui, "hide", slots.hide, BarButton::icon(IconId::Hide)).clicked() {
+        if button(ui, "hide", holes[9], BarButton::icon(IconId::Hide).glass()).clicked() {
             self.panel_hidden = true;
         }
+
+        // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, at the bar band's right end: it opens the
+        // roll's `Generate` panel. The bar band is the grab zone, but a button there still takes its tap. While the
+        // panel's top is less than 1.5 U from the screen's, the logo corner sits beside it, so the button moves 3.75 U
+        // in.
+        let top = rect.top() - regions.screen.top();
+        let inset = if top < m.u(1.5) { m.u(3.75) } else { 0.0 };
+        let b = m.u(TRANSPORT_H);
+        if matches!(input.view, View::PianoRoll(_)) {
+            let at = Rect::from_min_size(pos2(rect.right() - inset - b, rect.top()), Vec2::splat(b));
+            let look = BarButton::icon(IconId::Randomize).caption("GENERATE");
+            actions.generate = button(ui, "generate", at, look).clicked();
+        }
+
+        // The monitors stay blank, but their taps stay: the BPM rect opens the TempoEditor, the RAM rect opens
+        // PROJECT scrolled to the Performance block. The 22.2 % rect takes no tap. (The RAM poll moved to
+        // `poll_ram`, called from the app's `update_performance`; the 1 s repaint below keeps its frames coming.)
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        if ui
+            .interact(monitors[1], Id::new(("transport", "bpm")), Sense::click())
+            .clicked()
+        {
+            nav = Some(Nav::Toggle(Overlay::TempoEditor));
+        }
+        if ui
+            .interact(
+                monitors[2],
+                Id::new(("transport", "meters")),
+                Sense::click(),
+            )
+            .clicked()
+        {
+            self.performance_tap = true;
+            nav = Some(Nav::Open(Overlay::MainMenu(MenuTab::Project)));
+        }
         actions.nav = nav.or(actions.nav.take());
-        transport_tips(ui, &slots, input.can_preview, self.playing);
+        transport_tips(ui, &holes, &monitors, input.can_preview, self.playing);
     }
 }
 
@@ -1969,26 +1964,33 @@ fn add_channel_popup_bounds(anchor: Pos2, screen: Rect, m: Metrics) -> Rect {
     Rect::from_min_max(pos2(screen.left(), top), pos2(screen.right(), top + height))
 }
 
-/// The transport's tooltips ([`crate::ui::tooltip::tip`]): each slot's control while it shows, with its keymap action.
-/// `solo`: SOLO CLIP shows.
-fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bool) {
+/// The transport's tooltips ([`crate::ui::tooltip::tip`]): each hole's button while it shows, and the BPM and RAM
+/// monitors' taps (the monitors are blank, but their tips say what a tap there does). `solo`: SOLO CLIP shows.
+fn transport_tips(
+    ui: &egui::Ui,
+    holes: &[Rect; 10],
+    monitors: &[Rect; 3],
+    solo: bool,
+    playing: bool,
+) {
     let play = if playing { "Stop" } else { "Play" };
     let tips = [
-        (Some(slots.mixer), "Main mixer", Some("showMainMixer")),
-        (Some(slots.keys), "Keyboard settings", Some("kbdSettings")),
-        (Some(slots.rec), "Record", Some("armRecord")),
-        (Some(slots.rewind), "Rewind", Some("rewind")),
-        (Some(slots.play), play, Some("play")),
-        (Some(slots.bpm), "Tempo", Some("showTempo")),
-        (Some(slots.control), "Recent control", None),
-        (solo.then_some(slots.solo), "Solo clip", None),
-        (Some(slots.undo), "Undo", Some("undo")),
-        (Some(slots.redo), "Redo", Some("redo")),
+        (Some(holes[0]), "Main mixer", Some("showMainMixer")),
+        (Some(holes[1]), "Keyboard settings", Some("kbdSettings")),
+        (Some(holes[2]), "Record", Some("armRecord")),
+        (Some(holes[3]), "Rewind", Some("rewind")),
+        (Some(holes[4]), play, Some("play")),
+        (Some(holes[5]), "Recent control", None),
+        (solo.then_some(holes[6]), "Solo clip", None),
+        (Some(holes[7]), "Undo", Some("undo")),
+        (Some(holes[8]), "Redo", Some("redo")),
         (
-            Some(slots.hide),
+            Some(holes[9]),
             "Hide keyboard panel",
             Some("showTransport"),
         ),
+        (Some(monitors[1]), "Tempo", Some("showTempo")),
+        (Some(monitors[2]), "CPU and RAM", None),
     ];
     for (slot, label, action) in tips {
         if let Some(slot) = slot {
@@ -2002,12 +2004,12 @@ fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bo
 struct BarButton<'a> {
     icon: Option<IconId>,
     caption: &'a str,
+    /// Latched: the button sits half-sunk in its socket with an LED under its glass (a toggle's on state, or Play
+    /// while playing).
     lit: bool,
     /// The icon's colour instead of `text`.
     ink: Option<crate::theme::Rgba>,
     disabled: bool,
-    /// Play's ring round the icon.
-    ring: bool,
     /// A v14 glass transport button: a glass disc under the icon (the centre transport group).
     glass: bool,
     /// The disc's tint, for the one primary button (play, in the theme's accent).
@@ -2028,10 +2030,6 @@ impl<'a> BarButton<'a> {
 
     fn lit(self, lit: bool) -> Self {
         Self { lit, ..self }
-    }
-
-    fn ring(self) -> Self {
-        Self { ring: true, ..self }
     }
 
     fn glass(self) -> Self {
@@ -2099,10 +2097,11 @@ fn bar_response(ui: &mut egui::Ui, id: Id, slot: Rect, disabled: bool) -> egui::
 }
 
 /// A transport button's look over `slot`, with no fill at rest: its icon in `text` (or `look.ink`), over its 6 pt
-/// caption, inset 0.2 U each side; lit, a `text` disc of radius 0.375 b behind a `controlFill` icon; with `ring`, a
-/// Liquid Glass disc of radius 0.4 b round the icon (a 2 px `text` rim when lit, whose disc fills its inside); with
-/// `glass`, a v14 glass disc of the same radius under the icon (see the branch below); a hovering mouse (on
-/// `response`) brightens it ×1.25. Disabled, the icon is at α 0.25.
+/// caption (GENERATE's, in the bar band; the hole buttons have none), inset 0.2 U each side; with `glass`, a v14 glass
+/// disc of radius 0.4 hole diameters under the icon (see the branch below) — the disc sits inside its socket, and a
+/// press sinks it into the socket with real travel, springing back (the spring's own overshoot is the velocity
+/// response); a latched toggle sits half-sunk with an LED under its glass. A hovering mouse (on `response`) brightens
+/// it ×1.25. Disabled, the icon is at α 0.25.
 fn paint_bar_button(
     ui: &egui::Ui,
     cx: &UiCtx,
@@ -2122,11 +2121,6 @@ fn paint_bar_button(
     let text = c.text.to_color32();
     let mut ink = look.ink.unwrap_or(c.text).to_color32();
     let mut content = content_rect(slot, !look.caption.is_empty(), m);
-    if look.lit {
-        let r = LIT_R * slot.width();
-        ui.painter().circle_filled(content.center(), r, tone(text));
-        ink = c.control_fill.to_color32();
-    }
     if look.glass {
         // A v14 glass transport button (the buttons group, `glass::BUTTONS`): a glass disc under the
         // icon, pressed on the group's own spring (stiffness ×1.15, damping ×1.00 against the app's
@@ -2143,6 +2137,14 @@ fn paint_bar_button(
         );
         let r = PLAY_RING * slot.width() * (1.0 + 0.04 * crate::ui::glass::PRESS_GAIN * lift);
         let mut center = content.center();
+        // The press sinks the disc into its socket: 0.10 r down at full lift (real travel, springing back on
+        // release), and a latched toggle sits half-sunk at 0.045 r. The sink moves the icon with the disc.
+        let sink = vec2(
+            0.0,
+            0.10 * r * lift + if look.lit { 0.045 * r } else { 0.0 },
+        );
+        center += sink;
+        content = content.translate(sink);
         if lift > 0.0 {
             if let Some(p) = response.interact_pointer_pos() {
                 let mut lean = (p - center) * (0.5 * crate::ui::glass::BUTTON_PULL * lift);
@@ -2162,23 +2164,12 @@ fn paint_bar_button(
             look.tint.map(|t| t.to_color32()),
             lift,
         );
-    }
-    if look.ring {
-        let center = content.center();
+        // A latched toggle's LED under its glass: a halo and a dot in its ink, below the icon inside the disc.
         if look.lit {
-            // The lit disc fills the ring's inside; only the bright rim stays.
-            let ring = egui::Stroke::new(2.0 / m.ppp(), text);
-            (ui.painter()).circle_stroke(center, PLAY_RING * slot.width(), ring);
-        } else {
-            // A Liquid Glass disc: translucent fill and a light-catching border, the icon on top. A press
-            // lifts it a little (a spring, `anim::press_lift`): it swells under the finger, then settles.
-            let lift = crate::ui::anim::press_lift(
-                ui.ctx(),
-                response.id,
-                response.is_pointer_button_down_on(),
-            );
-            let r = PLAY_RING * slot.width() * (1.0 + 0.04 * lift);
-            crate::ui::glass::paint_glass_disc(ui.painter(), center, r, c);
+            let at = center + vec2(0.0, 0.55 * r);
+            ui.painter()
+                .circle_filled(at, 0.18 * r, ink.gamma_multiply(0.35));
+            ui.painter().circle_filled(at, 0.09 * r, ink);
         }
     }
     if look.disabled {
@@ -2204,155 +2195,12 @@ fn brighter(color: Color32, gain: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(up(r), up(g), up(b), a)
 }
 
-/// The pitch and mod wheels show: the `showWheels` setting is on, the keys area is over 3.25 U tall, and the keys are a
-/// piano or the chord keyboard, not the pads or the sample row.
-fn wheels_shown(input: ScreenInput, keys: Rect, m: &Metrics) -> bool {
-    input.settings.show_wheels
-        && keys.height() > m.u(keyboard::TWO_ROWS_MIN)
-        && !input.pads
-        && input.sample_row.is_none()
-}
-
-/// R: the right group's inset from the panel's right edge, 3.75 U while the panel's top is less than 1.5 U from the
-/// screen's (the logo corner is beside it), else 0. The left group's matching inset L needs a window with a top margin,
-/// which the app's windows never have, so it is always 0.
-fn right_inset(top: f32, m: &Metrics) -> f32 {
-    if top < m.u(1.5) { m.u(3.75) } else { 0.0 }
-}
-
-/// The transport bar's rows for a panel `w` wide whose top is `top` points below the screen's: one, or two when either
-/// group does not fit beside the centre group. The left group needs two slots left of REC (w ≥ 9 b); the right group
-/// needs the 0.5 U divider gap, SOLO CLIP and n slots right of CONTROL, n = 4 with the CPU/RAM `meters`, else 3
-/// (w ≥ (7 + 2n)·b + 1 U + 2R).
-pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
-    let b = m.u(SLOT_W);
-    let n = if meters { 4.0 } else { 3.0 };
-    let right = (7.0 + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
-    if w < 9.0 * b || w < right { 2 } else { 1 }
-}
-
-/// The transport bar's slots, each b × b (b = 1.75 U), the room left for the scale name, and the dividers.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TransportSlots {
-    pub mixer: Rect,
-    pub keys: Rect,
-    /// The free space right of the keyboard settings, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
-    pub scale: Rect,
-    /// GENERATE (PR #87), one slot at the scale room's right end, drawn in the piano roll only; none when the room is
-    /// narrower than a slot.
-    pub generate: Option<Rect>,
-    pub rec: Rect,
-    pub rewind: Rect,
-    pub play: Rect,
-    pub bpm: Rect,
-    pub control: Rect,
-    pub solo: Rect,
-    pub undo: Rect,
-    pub redo: Rect,
-    /// CPU over RAM, with the meters on.
-    pub meters: Option<Rect>,
-    /// ↘, which hides the panel.
-    pub hide: Rect,
-    /// The 1 px dividers, as rects to fill.
-    pub dividers: Vec<Rect>,
-}
-
-/// The slots of the transport `bar` (one or two rows by its height), whose top is `top` points below the screen's.
-/// `meters`: the CPU/RAM setting; `solo`: SOLO CLIP shows, and with it its divider.
-/// - Centre group, in the top row: REC, REWIND, Play, BPM, CONTROL from the bar's centre − 2.5 b, Play centred.
-/// - One row: Mixer and the keyboard settings at the left, the scale name up to REC; SOLO CLIP 0.5 U right of CONTROL;
-///   Undo, Redo, CPU/RAM and ↘ right-aligned to the right edge − R ([`right_inset`]).
-/// - Two rows: the second has Mixer and the keyboard settings at the left, the scale name up to SOLO CLIP, then SOLO
-///   CLIP and the right group right-aligned to the edge (no R), under a horizontal divider inset 0.5 U.
-/// - The vertical dividers are row height − 0.7 U tall, centred in the row: right of CONTROL + 0.25 U (one row) or on
-///   Undo's left edge (two rows) while SOLO CLIP shows; centred on Redo's right edge and on ↘'s left edge (one x with
-///   the meters off).
-pub fn transport_slots(
-    bar: Rect,
-    top: f32,
-    meters: bool,
-    solo: bool,
-    m: &Metrics,
-) -> TransportSlots {
-    let b = m.u(SLOT_W);
-    let two = bar.height() > 1.5 * b;
-    let row1 = bar.with_max_y(bar.top() + b);
-    let row = if two {
-        row1.translate(vec2(0.0, b))
-    } else {
-        row1
-    };
-    let slot = |left: f32| Rect::from_min_size(pos2(left, row.top()), Vec2::splat(b));
-    let centre = |i: f32| transport_slot(row1, i, m);
-    let right = bar.right() - if two { 0.0 } else { right_inset(top, m) };
-    let hide = slot(right - b);
-    let meters = meters.then(|| slot(hide.left() - b));
-    let redo = slot(meters.unwrap_or(hide).left() - b);
-    let undo = slot(redo.left() - b);
-    let control = centre(CTRL_SLOT);
-    let solo_slot = if two {
-        slot(undo.left() - b)
-    } else {
-        slot(control.right() + m.u(0.5))
-    };
-    let (mixer, keys) = (slot(bar.left()), slot(bar.left() + b));
-    let rec = centre(0.0);
-    let scale_end = if two { solo_slot.left() } else { rec.left() };
-    let px = 1.0 / m.ppp();
-    let vertical = |x: f32| {
-        let h = row.height() - m.u(0.7);
-        Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
-    };
-    let scale = Rect::from_x_y_ranges(keys.right()..=scale_end.max(keys.right()), row.y_range());
-    let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
-    let mut dividers = Vec::new();
-    if solo {
-        dividers.push(vertical(if two {
-            undo.left()
-        } else {
-            control.right() + m.u(0.25)
-        }));
-    }
-    dividers.extend([vertical(redo.right()), vertical(hide.left())]);
-    if two {
-        let x = bar.left() + m.u(0.5)..=bar.right() - m.u(0.5);
-        dividers.push(Rect::from_x_y_ranges(x, row.top()..=row.top() + px));
-    }
-    TransportSlots {
-        mixer,
-        keys,
-        scale,
-        generate,
-        rec,
-        rewind: centre(1.0),
-        play: centre(2.0),
-        bpm: centre(3.0),
-        control,
-        solo: solo_slot,
-        undo,
-        redo,
-        meters,
-        hide,
-        dividers,
-    }
-}
-
-/// Slot `i` of the transport's centre group in its row `rect`: REC is 0, play 2, CONTROL 4.
-fn transport_slot(rect: Rect, i: f32, m: &Metrics) -> Rect {
-    let slot_w = m.u(SLOT_W);
-    let left = rect.center().x + (i - 2.5) * slot_w;
-    Rect::from_x_y_ranges(left..=left + slot_w, rect.y_range())
-}
-
-/// The song scale's name in the bar: the short root name and the scale, e.g. `G Minor Natural`, while the project
-/// scale is not Chromatic.
-pub fn scale_name(song: &Song) -> Option<String> {
-    use crate::ui::keyboard_settings::{CHROMATIC, SCALES, scale_from_stored};
-    let scale = scale_from_stored(song.key_scale);
-    (scale != CHROMATIC).then(|| {
-        let root = keyboard::key_name(song.key_root.rem_euclid(12) as u8, false, false);
-        format!("{root} {}", SCALES[scale])
-    })
+/// The pitch and mod faders show: the panel is tall enough to show the slots' tops, and the keys are a piano or the
+/// chord keyboard, not the pads or the sample row. The body always shows the slots, so there is no toggle: the faders
+/// are there whenever their slots are visible.
+fn faders_shown(panel: Rect, body: MidiBody, input: ScreenInput, m: &Metrics) -> bool {
+    let slots = midi_body::slot_rects(panel, body, m);
+    panel.height() >= slots[0].top() - panel.top() && !input.pads && input.sample_row.is_none()
 }
 
 /// One drawn frame of the header column's expansion `c` toward `t`.
@@ -2599,58 +2447,9 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_takes_two_rows_when_either_group_does_not_fit_beside_the_centre_group() {
-        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        let (u, low) = (m.u(1.0), 300.0);
-        // With the meters: 27.25 U; without: 23.75 U; and 9 b for the left group.
-        assert_eq!(bar_rows(27.25 * u, low, true, &m), 1);
-        assert_eq!(bar_rows(27.25 * u - 1.0, low, true, &m), 2);
-        assert_eq!(bar_rows(23.75 * u, low, false, &m), 1);
-        assert_eq!(bar_rows(23.75 * u - 1.0, low, false, &m), 2);
-        // A panel top under 1.5 U moves the right group 3.75 U in: 2R more.
-        assert_eq!(bar_rows(30.0 * u, m.u(1.4), true, &m), 2);
-        assert_eq!(bar_rows(34.75 * u, m.u(1.4), true, &m), 1);
-        // Two rows: the centre group on the top one, the right group right-aligned under it (no R) after SOLO CLIP,
-        // the scale name's room up to SOLO CLIP.
-        let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
-        let s = transport_slots(bar, 0.0, true, true, &m);
-        let b = 1.75 * u;
-        assert_eq!(s.play.center(), pos2(8.0 * u, 100.0 + b / 2.0));
-        assert_eq!(s.hide.right(), bar.right());
-        assert_eq!(s.hide.top(), 100.0 + b);
-        assert_eq!(
-            [
-                s.meters.unwrap().right(),
-                s.redo.right(),
-                s.undo.right(),
-                s.solo.right()
-            ],
-            [
-                s.hide.left(),
-                s.hide.left() - b,
-                s.hide.left() - 2.0 * b,
-                s.hide.left() - 3.0 * b
-            ]
-        );
-        assert_eq!(
-            (s.mixer.left(), s.keys.left(), s.scale.right()),
-            (0.0, b, s.solo.left())
-        );
-        // Three vertical dividers (SOLO CLIP's on Undo's left edge) and the row line.
-        assert_eq!(s.dividers.len(), 4);
-        // One row: SOLO CLIP 0.5 U right of CONTROL, the scale name up to REC.
-        let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(36.0 * u, b));
-        let s = transport_slots(bar, 300.0, false, false, &m);
-        assert_eq!(s.solo.left(), s.control.right() + 0.5 * u);
-        assert_eq!(s.scale.right(), s.rec.left());
-        assert_eq!((s.meters, s.redo.right()), (None, s.hide.left()));
-        assert_eq!(s.dividers.len(), 2);
-    }
-
-    #[test]
     fn bands_stack_ruler_tracks_transport_keyboard() {
         // A 5 U panel (160 points at U = 32): the transport bar 1.75 U, the keys the rest.
-        let b = band_layout(540.0, 32.0, 160.0, 1);
+        let b = band_layout(540.0, 32.0, 160.0);
         assert_eq!(b.ruler, Rangef::new(0.0, timeline::RULER_H * 32.0));
         assert_eq!(b.transport, Rangef::new(380.0, 380.0 + 1.75 * 32.0));
         assert_eq!(b.keyboard, Rangef::new(436.0, 540.0));
@@ -2673,7 +2472,7 @@ mod tests {
             );
             assert_eq!(r.area.bottom(), r.transport.top());
             // Sized: any height, the screen's at most.
-            let tall = Regions::sized(crate::ui::offscreen::SCREEN, 8.0 * u, 1, &m);
+            let tall = Regions::sized(crate::ui::offscreen::SCREEN, 8.0 * u, &m);
             assert_eq!(tall.transport.top(), 540.0 - 8.0 * u);
             assert_eq!(tall.keyboard.height(), 6.25 * u);
         }
@@ -2844,7 +2643,6 @@ mod tests {
                         history: (false, false),
                         preview,
                         can_preview: false,
-                        scale_name: None,
                         sample_row: None,
                         pads: false,
                         keyboard: Default::default(),
@@ -2883,7 +2681,7 @@ mod tests {
                     let tab = (input.selected, Color32::WHITE);
                     let _ = screen.corner_buttons(ui, &cx, tab, &regions, &mut actions, 0.5);
                     let panel_h = size.y - regions.transport.top();
-                    let tracks = band_layout(size.y, m.u(1.0), panel_h, 1).tracks;
+                    let tracks = band_layout(size.y, m.u(1.0), panel_h).tracks;
                     result = Some(Frame {
                         m,
                         area: Rect::from_x_y_ranges(
@@ -3131,7 +2929,6 @@ mod tests {
             history: (false, false),
             preview: None,
             can_preview: false,
-            scale_name: None,
             sample_row: None,
             pads: false,
             keyboard: Default::default(),
@@ -3233,7 +3030,6 @@ mod tests {
             history: (false, false),
             preview: None,
             can_preview: false,
-            scale_name: None,
             sample_row: None,
             pads: false,
             keyboard: Default::default(),

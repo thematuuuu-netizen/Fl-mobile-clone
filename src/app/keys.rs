@@ -196,8 +196,8 @@ impl HoneydewApp {
             }
             Global::TogglePanel => {
                 let m = crate::metrics::Metrics::new(ctx, self.settings.ui_scale);
-                let (c, screen_h) = (self.main_screen.collapsed(&m), ctx.content_rect().height());
-                let sizes = super::toggle_snapped(&self.settings, c, screen_h, &m);
+                let (c, screen) = (self.main_screen.collapsed(&m), ctx.content_rect());
+                let sizes = super::toggle_snapped(&self.settings, c, screen, &m);
                 self.set_panel_sizes(sizes, &m);
             }
             // The frame seeks once it has the transport's position.

@@ -1,10 +1,9 @@
-//! The keyboard panel's hand resize and tap toggle, and the piano's scroll zone over the panel's button bar and settings
-//! strip (the scroll and fling follow the editors' scroll and zoom law).
+//! The keyboard panel's hand resize and tap toggle, and the piano's scroll zone over the panel's button bar and
+//! settings strip (the scroll and fling follow the editors' scroll law).
 //!
-//! - The grab follows the primary pointer (the mouse, or the first finger) from a press in the zone: the bar and the
-//!   strip, less the strip's `Velocity` and `Timing` knobs (and the wheels, which are controls too; where the open strip
-//!   covers them it is the strip's). The press must land in the panel's own layer, under no overlay or popup. A button
-//!   there still takes its tap; a drag that starts on it is the grab's.
+//! - The grab follows the primary pointer (the mouse, or the first finger) from a press in the zone: the bar band
+//!   and the strip, less the strip's `Velocity` and `Timing` knobs. The press must land in the panel's own layer,
+//!   under no overlay or popup. A button there still takes its tap; a drag that starts on it is the grab's.
 //! - The first axis past its calm distance decides what the touch does: more than 1 U vertically resizes, more than
 //!   0.5 U horizontally (the scroller's calm zone) scrolls the keys, only from a press in the scroll zone and only while
 //!   the drag is mostly sideways (|dx| > |dy|), so that a wobbly upward drag still resizes. The move
@@ -14,22 +13,25 @@
 //!   their range. Any touch-down in the panel stops it (as in the mixer), a key's among them.
 //! - The sizes are kept in U ([`crate::settings::Settings`]), not in pixels, so that the panel keeps its
 //!   size in U across UI scales.
-//! - #57, #92: the panel's greatest height M is not the window's: it leaves the ruler (the top bar,
-//!   with the main menu and the logo) under a clip editor's colour band, and nothing more ([`full`]), in either
-//!   orientation. A height kept from a taller window is capped at every layout, so a portrait size never covers a
-//!   landscape screen.
+//! - The panel is the body ([`crate::ui::midi_body`]): its height runs between the top strip (the chassis top and
+//!   the buttons row, [`midi_body::PANEL_MIN_FRAC`] of the chassis height) and 75 % of the screen (its top ~25 % down
+//!   it). A height kept from a taller window is capped at every layout.
+//! - No zoom in the panel: the fixed body is never resized by a pinch or a wheel. A pinch does nothing there; the
+//!   wheel over the scroll zone scrolls the keys sideways by its delta in points (a vertical wheel scrolls them too,
+//!   the piano being horizontal), and stops a fling. The zoom is opt-in ([`PanelGrab::track`]'s `allow_zoom`): the
+//!   keyboard in pickers keeps its pinch and wheel zoom, which is not the panel.
 
 use eframe::egui::{Id, Pos2, Rect, Sense, Ui, Vec2};
 
 use crate::metrics::Metrics;
 use crate::ui::gesture;
 use crate::ui::main_screen::TRANSPORT_H;
+use crate::ui::midi_body;
 use crate::ui::scroller::{WHEEL_FLOOR, WHEEL_ZOOM};
-use crate::ui::timeline::RULER_H;
 
 /// The vertical travel, in U, past which a grab resizes.
 const RESIZE_U: f32 = 1.0;
-/// The least open height over the collapsed one, in U: a let-go height under c + 0.75 U collapses to the bar alone.
+/// The least open height over the least height, in U: a let-go height under min + 0.75 U collapses to the top strip.
 pub const OPEN_MIN: f32 = 0.75;
 /// A let-go height follows the last move this many times over: h' = h − 10·Δy.
 const THROW: f32 = 10.0;
@@ -37,70 +39,43 @@ const THROW: f32 = 10.0;
 const FLING_MIN_U: f32 = 0.125;
 const DECAY: f32 = 0.9;
 
-/// c, the collapsed panel's height (the transport bar alone, `rows` rows of 1.75 U): trunc(c · U) px, in points.
-pub fn collapsed(rows: u8, m: &Metrics) -> f32 {
-    (m.u_px() * TRANSPORT_H * f32::from(rows)).trunc() / m.ppp()
+/// The bar band's height (the transport bar alone, one row of 1.75 U): trunc(1.75 U) px, in points. The bar is
+/// always one row: the buttons live in the body's holes, not in the bar.
+pub fn collapsed(m: &Metrics) -> f32 {
+    (m.u_px() * TRANSPORT_H).trunc() / m.ppp()
 }
 
-/// M, the panel's greatest height on a screen `screen_h` points tall, at least the collapsed `c`: the screen less the
-/// view it always leaves at the top (#57), the ruler in whole pixels under a clip editor's t tall colour band, which
-/// an editor needs to lay its rows out under, and no track row (#92).
-pub fn full(screen_h: f32, c: f32, m: &Metrics) -> f32 {
-    (screen_h - (RULER_H * m.u_px()).ceil() / m.ppp() - m.t()).max(c)
+/// The panel's height limits on a `screen`: (least, greatest) — least the top strip, greatest 75 % of the screen
+/// ([`midi_body::panel_limits`]).
+pub fn limits(screen: Rect) -> (f32, f32) {
+    midi_body::panel_limits(screen)
 }
 
-/// The height a resize let go at `h` settles at, after a last move of `last_dy` points, for the collapsed height `c` on
-/// a screen `screen_h` tall ([`full`] M): h' = h − 10·Δy within [c, M]; M when h' > M − c, c when h' < c + 0.75 U,
-/// else h'.
-pub fn released(h: f32, last_dy: f32, c: f32, screen_h: f32, m: &Metrics) -> f32 {
-    let full = full(screen_h, c, m);
-    let thrown = (h - THROW * last_dy).clamp(c, full);
-    if thrown > full - c {
-        full
-    } else if thrown < c + m.u(OPEN_MIN) {
-        c
+/// The height a resize let go at `h` settles at, after a last move of `last_dy` points, between the limits
+/// (least `min`, greatest `max`): h' = h − 10·Δy within [min, max]; max when h' is within the bar height `c` of it,
+/// min when h' is under min + 0.75 U, else h'.
+pub fn released(h: f32, last_dy: f32, (min, max): (f32, f32), c: f32, m: &Metrics) -> f32 {
+    let thrown = (h - THROW * last_dy).clamp(min, max);
+    if thrown > max - c {
+        max
+    } else if thrown < min + m.u(OPEN_MIN) {
+        min
     } else {
         thrown
     }
 }
 
-/// The tap toggle's height (the bar's empty space, the strip's, `toggleKeyboardPanel`): collapsed (0, snapped up to
-/// c) while the `preferred` height is over the collapsed `c`, else the restore height max(`recent`, c + 0.75 U); either
-/// through the release snap ([`released`]). All in points. "Over" is by more than half a device pixel: a height kept
-/// in U comes back a hair off the bar's own.
-pub fn toggled(preferred: f32, recent: f32, c: f32, screen_h: f32, m: &Metrics) -> f32 {
-    let target = if (preferred - c) * m.ppp() > 0.5 {
+/// The tap toggle's height (the bar's empty space, the strip's, `toggleKeyboardPanel`): the top strip (0, snapped up
+/// to min) while the `preferred` height is over the least height `min`, else the restore height max(`recent`, min +
+/// 0.75 U); either through the release snap ([`released`]). All in points. "Over" is by more than half a device
+/// pixel: a height kept in U comes back a hair off the strip's own.
+pub fn toggled(preferred: f32, recent: f32, (min, max): (f32, f32), c: f32, m: &Metrics) -> f32 {
+    let target = if (preferred - min) * m.ppp() > 0.5 {
         0.0
     } else {
-        recent.max(c + m.u(OPEN_MIN))
+        recent.max(min + m.u(OPEN_MIN))
     };
-    released(target, 0.0, c, screen_h, m)
-}
-
-/// The preferred height when the transport bar's rows change, its collapsed height going from `old` to `new` (all in
-/// points): a collapsed panel stays collapsed at `new`; an open one is at least `new` + 0.75 U.
-pub fn rows_changed(preferred: f32, old: f32, new: f32, m: &Metrics) -> f32 {
-    if (preferred - old) * m.ppp() > 0.5 {
-        preferred.max(new + m.u(OPEN_MIN))
-    } else {
-        new
-    }
-}
-
-/// The preferred height (points) the keyboard settings strip opens the panel to: while the panel was `hidden`,
-/// collapsed or had no keys area under the strip `strip` points tall, min(M, max(`recent`, c + strip + 6.5 U)); `None`
-/// keeps the size.
-pub fn strip_opened(
-    preferred: f32,
-    recent: f32,
-    c: f32,
-    strip: f32,
-    screen_h: f32,
-    hidden: bool,
-    m: &Metrics,
-) -> Option<f32> {
-    let no_keys = (preferred - c - strip) * m.ppp() <= 0.5;
-    (hidden || no_keys).then(|| recent.max(c + strip + m.u(6.5)).min(full(screen_h, c, m)))
+    released(target, 0.0, (min, max), c, m)
 }
 
 /// What the panel's sizes become, in points: the preferred height, and the recent one when it changes.
@@ -111,11 +86,11 @@ pub struct Sizes {
 }
 
 impl Sizes {
-    /// The sizes after a resize settles at `h`: the recent height too while `h` is over the collapsed `c`.
-    pub fn settled(h: f32, c: f32) -> Self {
+    /// The sizes after a resize settles at `h`: the recent height too while `h` is over the least height `min`.
+    pub fn settled(h: f32, min: f32) -> Self {
         Self {
             preferred: h,
-            recent: (h > c).then_some(h),
+            recent: (h > min).then_some(h),
         }
     }
 }
@@ -128,8 +103,6 @@ pub struct Zone {
     pub strip: Rect,
     /// The strip's knobs, where no grab starts.
     pub knobs: Vec<Rect>,
-    /// The scroll zone's left edge: the wheels column's right edge while the wheels show, else the panel's left.
-    pub scroll_left: f32,
 }
 
 impl Zone {
@@ -138,8 +111,10 @@ impl Zone {
             && !self.knobs.iter().any(|k| k.contains(p))
     }
 
+    /// The scroll zone is the grab zone: the bar and the strip run the panel's full width, so any grab there may
+    /// scroll the keys sideways (the faders sit in the body's slots, outside this zone, and take their own drags).
     fn scrolls(&self, p: Pos2) -> bool {
-        self.grabs(p) && p.x >= self.scroll_left
+        self.grabs(p)
     }
 }
 
@@ -189,7 +164,8 @@ pub struct Grabbed {
     pub released: Option<f32>,
     /// The keys follow the finger by this many points (`left −= scroll`), or fling by it.
     pub scroll: f32,
-    /// The keys zoom by this factor, anchored at this x.
+    /// The keys zoom by this factor, anchored at this x — only when the grab allows zoom (the keyboard in pickers);
+    /// the panel never sets it.
     pub zoom: Option<(f32, f32)>,
 }
 
@@ -211,8 +187,10 @@ impl PanelGrab {
 
     /// One frame of the grab over `zone` (the last frame's, so that a resize lays the panel out in the frame it moves):
     /// the pointer's drags and the wheel, read from the input with no widget. `covered`: an overlay lies over the
-    /// pointer. Any touch-down stops the fling. The tap is [`tap`]'s.
-    pub fn track(&mut self, ui: &Ui, zone: &Zone, covered: bool, m: &Metrics) -> Grabbed {
+    /// pointer. Any touch-down stops the fling. The tap is [`tap`]'s. `allow_zoom` is the keyboard in pickers only: a
+    /// pinch there zooms the keys, and the wheel over the scroll zone zooms them too; the panel passes false, so a
+    /// pinch does nothing and the wheel scrolls the keys sideways instead.
+    pub fn track(&mut self, ui: &Ui, zone: &Zone, covered: bool, m: &Metrics, allow_zoom: bool) -> Grabbed {
         let mut out = Grabbed::default();
         let (pressed, down, origin, pos, delta, wheel, zoom, multi, hover) = ui.input(|i| {
             let p = &i.pointer;
@@ -262,8 +240,8 @@ impl PanelGrab {
                     Mode::Resize => out.grow = -delta.y,
                     Mode::Scroll => out.scroll = delta.x,
                 }
-                // Two fingers that went down in the scroll zone zoom the keys.
-                if multi && t.scrolls && zoom != 1.0 {
+                // Two fingers that went down in the scroll zone zoom the keys, where the grab allows it.
+                if allow_zoom && multi && t.scrolls && zoom != 1.0 {
                     out.zoom = Some((zoom, pos.unwrap_or(t.origin).x));
                 }
             } else {
@@ -280,19 +258,30 @@ impl PanelGrab {
                 }
             }
         }
-        // The wheel (or a trackpad pinch) over the scroll zone zooms the keys, and stops a fling.
+        // The wheel over the scroll zone: where the grab allows zoom it zooms the keys (the scroller's wheel law:
+        // points per key ← ·1/(1 − 0.001·dy), the divisor kept above 0.05); in the panel it scrolls them sideways
+        // by its delta in points — a vertical wheel scrolls them too, the piano being horizontal. Either stops a
+        // fling. A pinch does nothing in the panel.
         if let Some(p) = hover.filter(|&p| !covered && zone.scrolls(p) && ours(p)) {
-            let dy = if ui.input(|i| i.modifiers.command) {
-                0.0
+            if allow_zoom {
+                let dy = if ui.input(|i| i.modifiers.command) {
+                    0.0
+                } else {
+                    wheel.y
+                };
+                // The scroller's wheel law: points per key ← ·1/(1 − 0.001·dy), the divisor kept above 0.05.
+                let wheel_zoom = 1.0 / (1.0 - WHEEL_ZOOM * dy).max(WHEEL_FLOOR);
+                let factor = wheel_zoom * if multi { 1.0 } else { zoom };
+                if factor != 1.0 {
+                    self.fling = 0.0;
+                    out.zoom = Some((factor, p.x));
+                }
             } else {
-                wheel.y
-            };
-            // The scroller's wheel law: points per key ← ·1/(1 − 0.001·dy), the divisor kept above 0.05.
-            let wheel_zoom = 1.0 / (1.0 - WHEEL_ZOOM * dy).max(WHEEL_FLOOR);
-            let factor = wheel_zoom * if multi { 1.0 } else { zoom };
-            if factor != 1.0 {
-                self.fling = 0.0;
-                out.zoom = Some((factor, p.x));
+                let d = if wheel.x != 0.0 { wheel.x } else { wheel.y };
+                if d != 0.0 {
+                    self.fling = 0.0;
+                    out.scroll = d;
+                }
             }
         }
         if coasting && self.touch.is_none() && self.fling != 0.0 {
@@ -317,73 +306,32 @@ mod tests {
     }
 
     #[test]
-    fn a_let_go_height_follows_its_last_move_ten_times_and_snaps_to_full_or_collapsed_by_the_bars_rows()
-     {
+    fn a_let_go_height_follows_its_last_move_ten_times_and_snaps_to_the_limits() {
         for ppp in [1.0, 2.0] {
             let m = metrics(ppp);
-            let (u, screen) = (m.u(1.0), 540.0);
-            for rows in [1, 2] {
-                let c = collapsed(rows, &m);
-                // M: the screen less the ruler, ceil(1.65 U) px, and the editor's colour band t (#57, #92).
-                let full = full(screen, c, &m);
-                assert_eq!(full, screen - (1.65 * m.u_px()).ceil() / ppp - m.t());
-                assert_eq!(c, (1.75 * f32::from(rows) * m.u_px()).trunc() / ppp);
-                // Still: h' = h; the last move 3 points up throws it 30 points taller.
-                assert_eq!(released(8.0 * u, 0.0, c, screen, &m), 8.0 * u);
-                assert_eq!(released(8.0 * u, -3.0, c, screen, &m), 8.0 * u + 30.0);
-                // Past M − c: M.
-                assert_eq!(released(full - c + 1.0, 0.0, c, screen, &m), full);
-                assert_eq!(released(full - c, 0.0, c, screen, &m), full - c);
-                // Under c + 0.75 U: collapsed; at it, it stays.
-                assert_eq!(released(c + 0.75 * u - 0.5, 0.0, c, screen, &m), c);
-                assert_eq!(released(c + 0.75 * u, 0.0, c, screen, &m), c + 0.75 * u);
-                // The toggle: an open panel collapses; a collapsed one opens to the recent height, at least c + 0.75 U.
-                assert_eq!(toggled(c + 1.0 / ppp, 7.0 * u, c, screen, &m), c);
-                assert_eq!(toggled(c, 7.0 * u, c, screen, &m), 7.0 * u);
-                assert_eq!(toggled(c, 0.0, c, screen, &m), c + 0.75 * u);
-                assert_eq!(toggled(c, 900.0, c, screen, &m), full);
-            }
+            let (u, screen) = (m.u(1.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(540.0, 540.0)));
+            let (min, max) = limits(screen);
+            let c = collapsed(&m);
+            // The limits: least 0.28 chassis heights, greatest 75 % of the screen.
+            assert!((max - 0.75 * 540.0).abs() < 1e-3, "max {max}");
+            assert!((min - 0.28 * 540.0 / 2.785).abs() < 1e-3, "min {min}");
+            assert_eq!(c, (1.75 * m.u_px()).trunc() / ppp);
+            // Still: h' = h; the last move 3 points up throws it 30 points taller.
+            assert_eq!(released(8.0 * u, 0.0, (min, max), c, &m), 8.0 * u);
+            assert_eq!(released(8.0 * u, -3.0, (min, max), c, &m), 8.0 * u + 30.0);
+            // Within the bar height of the greatest: greatest.
+            assert_eq!(released(max - c + 1.0, 0.0, (min, max), c, &m), max);
+            assert_eq!(released(max - c, 0.0, (min, max), c, &m), max - c);
+            // Under min + 0.75 U: the least; at it, it stays.
+            assert_eq!(released(min + 0.75 * u - 0.5, 0.0, (min, max), c, &m), min);
+            assert_eq!(released(min + 0.75 * u, 0.0, (min, max), c, &m), min + 0.75 * u);
+            // The toggle: an open panel collapses to the least; a collapsed one opens to the recent height, at
+            // least min + 0.75 U.
+            assert_eq!(toggled(min + 1.0 / ppp, 7.0 * u, (min, max), c, &m), min);
+            assert_eq!(toggled(min, 7.0 * u, (min, max), c, &m), 7.0 * u);
+            assert_eq!(toggled(min, 0.0, (min, max), c, &m), min + 0.75 * u);
+            assert_eq!(toggled(min, 900.0, (min, max), c, &m), max);
         }
-    }
-
-    #[test]
-    fn a_row_switch_keeps_a_collapsed_panel_collapsed_and_the_strip_opens_a_panel_without_keys() {
-        let m = metrics(1.0);
-        let u = m.u(1.0);
-        let (one, two) = (collapsed(1, &m), collapsed(2, &m));
-        // Collapsed stays collapsed, either way; an open panel is at least the new c + 0.75 U.
-        assert_eq!(rows_changed(one, one, two, &m), two);
-        assert_eq!(rows_changed(two, two, one, &m), one);
-        assert_eq!(rows_changed(4.0 * u, one, two, &m), two + 0.75 * u);
-        assert_eq!(rows_changed(8.0 * u, one, two, &m), 8.0 * u);
-        // The strip (3 U): a panel with keys keeps its size; hidden, collapsed or without keys it opens to
-        // max(recent, c + strip + 6.5 U), at most M.
-        let strip = 3.0 * u;
-        assert_eq!(
-            strip_opened(8.0 * u, 5.0 * u, one, strip, 540.0, false, &m),
-            None
-        );
-        let opened = Some(one + strip + 6.5 * u);
-        assert_eq!(
-            strip_opened(8.0 * u, 5.0 * u, one, strip, 540.0, true, &m),
-            opened
-        );
-        assert_eq!(
-            strip_opened(one, 5.0 * u, one, strip, 540.0, false, &m),
-            opened
-        );
-        assert_eq!(
-            strip_opened(one + strip, 5.0 * u, one, strip, 540.0, false, &m),
-            opened
-        );
-        assert_eq!(
-            strip_opened(one, 12.0 * u, one, strip, 540.0, false, &m),
-            Some(12.0 * u)
-        );
-        assert_eq!(
-            strip_opened(one, 5.0 * u, one, strip, 300.0, false, &m),
-            Some(300.0 - (1.65 * u).ceil() - m.t())
-        );
     }
 
     #[test]
@@ -393,16 +341,18 @@ mod tests {
         for ppp in [1.0, 1.25, 1.5, 2.0, 2.75, 3.0] {
             for factor in [60, 75, 90, 100, 110, 125, 150, 175, 200] {
                 let m = Metrics::from_pixels_per_point(ppp, factor);
-                let (u, c) = (m.u(1.0), collapsed(1, &m));
+                let (u, c) = (m.u(1.0), collapsed(&m));
+                let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 2000.0));
+                let (min, max) = limits(screen);
                 let back = m.u(c / u);
                 assert_eq!(
-                    toggled(back, 7.0 * u, c, 2000.0, &m),
+                    toggled(back, 7.0 * u, (min, max), c, &m),
                     7.0 * u,
                     "ppp {ppp}, scale {factor}"
                 );
-                // And a panel a pixel over the bar still collapses.
-                let over = m.u((c + 1.0 / ppp) / u);
-                assert_eq!(toggled(over, 7.0 * u, c, 2000.0, &m), c, "ppp {ppp}");
+                // And a panel a pixel over the least still collapses to it.
+                let over = m.u((min + 1.0 / ppp) / u);
+                assert_eq!(toggled(over, 7.0 * u, (min, max), c, &m), min, "ppp {ppp}");
             }
         }
     }
