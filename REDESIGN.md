@@ -383,3 +383,195 @@ default height). Then, when they say so: the monitors (Tempo + RAM,
 §11's blank rects — style reference `index_2_7v0k.html`, synth OLED,
 to be built better), and Piece 2 (the Toggle) once the icon-pack
 prototype is approved.
+
+## 12. Piece 1c — the MIDI panel phone-test fixes (2026-12-01)
+
+The user tested the APK from run #4 (commit `2c9164ec`) on their POCO
+and found six bugs plus three more in a follow-up. All are fixed in
+this one commit; the Android workflow is NOT run here — the user runs
+it and phone-tests the new APK.
+
+### Bug 1 — MIN state showed a sliver of the window
+
+`PANEL_MIN_FRAC` 0.28 → **0.22** (`src/ui/midi_body.rs`), so the min
+is ~214 pt on the POCO: the button row ends ~157 pt and the panel
+bottom stops ~46 pt above the window's top. At MIN only the top
+button strip is visible, no part of the keys or chassis. Tests in
+`midi_body.rs` and `panel_resize.rs` updated to 0.22. The default
+5.0 U height is unaffected.
+
+### Bug 3 — the keys, rebuilt as the 19-key prototype's
+
+`src/ui/keyboard.rs` `paint` / `white_px` / `black_px` rewritten to
+the prototype (`پروتوتایپ میدیکیبورد + کلاویههای ۱۹تایی.html`,
+`whiteKey` / `bake` / `drawKeys`):
+
+- White keys: matte ivory plastic — vertical gradient `#e4e2dd` →
+  `#ebe9e5` → `#f0eeea`, horizontal sheen (white 10% left → black 5%
+  right), fine grain (deterministic speckles, alpha ≤ 0.3, one mesh
+  per key), bottom fade to `rgba(120,114,104,.22)` over the last
+  7 px, bright white 1.2 px line + dark 1.3 px line at the bottom,
+  rounded corners (top 5, bottom 7, in the prototype's scale) with a
+  1.8 px `rgba(95,88,76,.38)` stroke, gap `G = max(1.2, W × 0.016)`.
+  The bevel's dual edge shadows are NOT separate strips — the
+  stroke is the edge definition; the grain is a speckle mesh, not a
+  noise texture.
+- Black keys: the prototype's `BK` photo, extracted from the HTML
+  (webp 106 × 640, converted to PNG) and stored as
+  `assets/midi/black-key.png.b64`, decoded at first use by
+  `midi_body::black_key_texture` (same pattern as the bodies).
+  Drawn `BW = BH × 106/640` wide, `BH = 0.6` of the key height,
+  centred on the boundary with the prototype's offsets (C# −0.055,
+  D# +0.055, F# −0.075, G# 0, A# +0.075); soft cast shadow
+  `rgba(12,8,4,.62)`, offset (+0.08 BW, +0.12 BW), fading as the key
+  is pressed; a dark base (`#303033`, the photo's average) under the
+  photo, so the key reads dark even where the photo is not drawn.
+- Pressed: the key sinks (white `p × KH × 0.0043`, black
+  `p × BH × 0.0098`) and darkens with a `rgba(28,22,16,.17)` overlay
+  whose alpha is the press amount. The press is now a spring
+  (`press_spring`: stiffness 1150, damping 46, two substeps, `dt`
+  clamped to 1/30, landing on the target within 0.001), replacing
+  the old exponential `press_tick` (0.9 up / 0.175 down). One frame
+  at 1/60 s reaches p ≈ 0.20; it settles in ~40 frames.
+- Backing: an opaque `#0a0908` rect over the whole `regions.window`
+  (`main_screen.rs`, before the keyboard is drawn) and the row fill
+  in `paint` changed from `controlFill` to the same `#0a0908`, so no
+  raw body shows through the gaps — the keys sit ON the chassis.
+  The bezel `frame_shadows` are unchanged (the prototype's exact
+  values).
+- **Trade-off, decided and flagged:** the root and range are no
+  longer shown by the key's fill colour (no channel-colour root
+  strip, no disabled grey). Every white key is ivory and every black
+  key is the photo's dark base; a root or out-of-range key is shown
+  by its label alone (root label with its octave, in the disabled
+  ink). The `paint` signature keeps `channel` and `sounding`
+  (now `_channel` / `_sounding`) so its callers do not change.
+- The notches where black keys sit are NOT cut geometrically: the
+  opaque black key drawn on top of the white key covers the notch
+  area, which is visually the same.
+- Tests rewritten for the new paint and spring (expected press
+  values computed from the spring at `dt = 1/60`: one frame 0.20,
+  sounding 0.14, release overshoot 0.28 first). The label tests are
+  unchanged (labels keep their rects and colours).
+
+### Bug 4 — the automation (CTRL) menu clipped when the panel is up
+
+`CtrlMenu::show` (`src/ui/ctrl_menu.rs`) used
+`ctx.content_rect().with_max_y(button.top())` as its bounds, so the
+popup's rows shrank and scrolled when the panel was up. Now it uses
+the whole `ctx.content_rect()`: the grid gets the screen's full
+height, all 8 items show with full 1.25 U rows, no scrolling, whether
+the panel is up or down. Accepted consequence: the popup centres on
+the CTRL button and may overlap the panel below it (it is a modal
+Foreground-layer popup with a dim backdrop, closing on any outside
+tap).
+
+### Bug 5 — the glass buttons now fill their holes
+
+`PLAY_RING` 0.4 → **0.52** (`src/ui/main_screen.rs`): the disc is
+1.04 × the hole diameter, filling the hole and overlapping the rim
+~2% each side, so it reads as a raised glass disc instead of a flat
+dark one inside the socket. Press swell (up to ×1.08) and sink
+(0.10 r) unchanged.
+
+### Bug 6 — the icon turns red while held
+
+`paint_bar_button` (`src/ui/main_screen.rs`) now tints just the icon
+`RECORD_COLOR` (pure red) while `response.is_pointer_button_down_on()`,
+white the moment it is released. The glass disc and its tint are
+untouched. REC's icon is already red while ARMED (latched), so the
+press-red is invisible there — expected, not a conflict.
+
+### NEW 1 — GENERATE beside a LEFT notch, on the body
+
+Investigation: the "notch" is the GENERATE tab itself (PR #87 — the
+dice icon + "GENERATE" label, opening the piano roll's Generate
+panel). It only renders while the view is the piano roll
+(`main_screen.rs`, gated on `View::PianoRoll`), so in the user's
+latest screenshot — a plugin panel ("Bubble Bath / Transistor Bass")
+open — the view is not the piano roll and GENERATE is not drawn at
+all. That is why the notch does not appear now. GENERATE moved off
+the bar band's right end onto the body's left: a small notch tab at
+the far left of the leather band under the button row (mirroring the
+right side), with the GENERATE button beside it, ON the panel body,
+not on the toolbar. Both are sized by the holes' diameter, so they
+scale with the body; the band is empty chassis (below the holes,
+above the window). The notch is a VISUAL tab only (no interaction —
+the bar band is already the resize grab zone). The piano-roll-only
+gate is deliberately KEPT: showing a dead button outside the piano
+roll would be worse, and making it work there would need the
+consumer to navigate to the piano roll first, a behaviour change the
+user did not ask for. Whether GENERATE should also show outside the
+piano roll is an open question for the user.
+
+### NEW 2 — the settings strip moved to the TOP of the keyboard
+
+`Regions::with_strip` (`src/ui/main_screen.rs`) now places the
+Channel Settings strip (Project Key / Project Scale / Keyboard / Key
+Width) at the window's TOP — a toolbar floating over the window's
+top, full window width — instead of under the keys. While open it
+covers the top ~3 U of the keys (the keys are still drawn under it);
+the panel layout already raises the panel so strip + keys fit
+(`app/panel.rs` `strip_fits`). It closes via the Channel Settings
+button again. This matches the pre-existing intent in the code
+(`app.rs` and `keyboard_settings.rs` both describe the strip as
+"floating over the window's top").
+
+### NEW 3 — no MOD/PITCH labels over the faders
+
+`src/ui/wheels.rs` no longer draws the "MOD" / "PITCH" text above
+the faders. The top 0.75 U strip stays blank; the slots are read by
+colour (red = MOD, dark = PITCH). Fader geometry and behaviour are
+unchanged.
+
+### INSERT — no auto-show trigger found (reported, not fixed)
+
+Creating an insert on Master or a non-instrument channel was
+reported to auto-show the MIDI keyboard. A targeted search found
+NO code path that unhides the panel on insert creation:
+`show_panel(Panel::Transport)` is only called from the
+`showTransport` keyboard shortcut (`src/app/keys.rs`); the insert
+path (`insert_channel` / `insert_plugin_channel` in
+`src/app/tracks.rs`, the modules browser, the rack, the mixer)
+never touches `panel_hidden`; `Nav::EditClip` only switches the
+view. `panel_hidden` is set only by that shortcut, by the
+KeyboardSettings strip opening (`src/app/panel.rs`), and by the
+Detach button (`src/ui/main_screen.rs`). The instrument distinction
+IS determinable (`ChannelKind::plays_notes`: Drums / Instrument /
+Synth only; Master / AudioClip / EffectTrack / AudioRecord / Rack do
+not play notes) — but with no trigger to gate, no code change was
+made. The most likely explanation for what the user saw is that the
+panel was already visible (the default 5.0 U) when they opened the
+rack/browser to add the insert. Do NOT invent a speculative
+auto-hide/show policy; if the user reproduces it, note exactly which
+insert path they used.
+
+### Files changed (one commit)
+
+`assets/midi/black-key.png.b64` (new), `src/ui/midi_body.rs`,
+`src/ui/panel_resize.rs`, `src/ui/ctrl_menu.rs`,
+`src/ui/main_screen.rs`, `src/ui/wheels.rs`, `src/ui/keyboard.rs`,
+`REDESIGN.md` (this file).
+
+### CI note
+
+The test job on the previous HEAD (`2c9164ec`) was not verified
+(it fixed the `v_fader` import error; the Android run #4 on it went
+green). This piece rewrites the keyboard paint and its tests, so if
+the new run is red, check whether the failure is one of this piece's
+tests or the pre-existing unknown one from `390f3e11` — do not fix
+the pre-existing failure unless it is clearly caused by this change.
+Do NOT run the Android workflow until CI is green; the user runs it
+and phone-tests the new APK.
+
+### Next step
+
+The user's phone verdict on the new APK: MIN state (only the button
+strip), keys vs the 19-key prototype, CTRL menu showing all 8 items
+with the panel up or down, glass discs filling/protruding from the
+holes, icon turning red while held, GENERATE on the body's left
+beside its notch (piano roll only), settings strip at the TOP of the
+keyboard, no MOD/PITCH labels, sound present. Open product
+questions carried over: the default panel height (5.0 U shows only a
+sliver of keys), the key-width knob mapping, the fader gunmetal look,
+and whether GENERATE should also show outside the piano roll.

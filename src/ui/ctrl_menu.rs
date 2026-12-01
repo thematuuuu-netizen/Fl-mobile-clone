@@ -143,8 +143,9 @@ pub struct CtrlMenu {
 }
 
 impl CtrlMenu {
-    /// Shows the menu while it is open, its bottom on the top of `button` (the CTRL button's rect) and centred
-    /// on it. Returns the action picked this frame; a pick, a tap outside or Escape closes it.
+    /// Shows the menu while it is open, centred on `button` (the CTRL button's rect) within the whole
+    /// content rect, so all its items show however tall the panel is (the popup may overlap the panel below
+    /// it). Returns the action picked this frame; a pick, a tap outside or Escape closes it.
     pub fn show(
         &mut self,
         ctx: &Context,
@@ -155,8 +156,9 @@ impl CtrlMenu {
         if !self.open {
             return None;
         }
-        // Placement keeps the popup inside its bounds: ending them at the button's top puts it on the button.
-        let bounds = ctx.content_rect().with_max_y(button.top());
+        // Placement keeps the popup inside its bounds: the whole content rect, so the grid gets the screen's
+        // full height and every item shows (the popup centres on the button and may overlap the panel).
+        let bounds = ctx.content_rect();
         let result = popup::show(
             ctx,
             Id::new("ctrl_menu"),

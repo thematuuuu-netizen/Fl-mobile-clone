@@ -24,8 +24,9 @@ pub const CHASSIS_ASPECT: f32 = 2.785;
 /// max screenshot).
 pub const PANEL_MAX_FRAC: f32 = 0.75;
 /// The panel's least height, as a fraction of the chassis height: the top strip — the chassis top and the
-/// buttons row — with the window's top edge just peeking in (the user's min screenshot).
-pub const PANEL_MIN_FRAC: f32 = 0.28;
+/// buttons row — with the panel's bottom above the window's top, so no part of the keys shows (the user's min
+/// screenshot: only the strip).
+pub const PANEL_MIN_FRAC: f32 = 0.22;
 
 /// The body in use: the settings' `midiBody`, 0 black, 1 white.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -284,6 +285,21 @@ pub fn body_shape(ctx: &Context, rect: Rect, body: MidiBody) -> Option<Shape> {
     Some(Shape::image(texture.id(), rect, uv, Color32::WHITE))
 }
 
+/// The black key's photo in `ctx`, decoded once from its stored `.png.b64` text (the 19-key prototype's
+/// `BK` webp, 106 × 640, converted to PNG) and cached: `None` when the stored bytes do not decode (the
+/// key then falls back to its dark base fill, and the test in [`crate::ui::keyboard`] catches it).
+pub fn black_key_texture(ctx: &Context) -> Option<TextureHandle> {
+    let id = Id::new("midi_black_key");
+    if let Some(handle) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return Some(handle);
+    }
+    let png = decode_b64(include_str!("../../assets/midi/black-key.png.b64"));
+    let image = decode_png_rgba(&png, [106, 640])?;
+    let handle = ctx.load_texture("midi_black_key", image, TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
+    Some(handle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,11 +361,11 @@ mod tests {
     #[test]
     fn the_panel_limits_span_the_screenshots() {
         // A POCO-sized landscape screen (2712 x 1220 points at ppp 1): max ~75 % of the screen, min the
-        // top strip (~0.28 chassis heights, ~256 points).
+        // top strip (~0.22 chassis heights, ~214 points).
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(2712.0, 1220.0));
         let (min, max) = panel_limits(screen);
         assert!((max - 915.0).abs() < 1.0, "max {max}");
-        assert!((min - 272.0).abs() < 16.0, "min {min}");
+        assert!((min - 214.0).abs() < 16.0, "min {min}");
         assert!(min < max, "min {min} max {max}");
     }
 }

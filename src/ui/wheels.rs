@@ -1,27 +1,27 @@
 //! The pitch and mod faders in the body's slots (placed by [`crate::ui::midi_body::slot_rects`]).
 //!
-//! Each is a skeuomorphic vertical fader ([`crate::ui::widgets::v_fader`]) under its label line, `MOD` or `PITCH` in
-//! `text`, with the fader's drag law and the double-tap reset — no glass, no groove of its own (the body's slot is
-//! the background). They show the current channel's values and report their moves; the app applies them
+//! Each is a skeuomorphic vertical fader ([`crate::ui::widgets::v_fader`]) with no label text: the user reads
+//! the slots by colour (the left slot is red, MOD; the right is dark, PITCH), so no `MOD` / `PITCH` text is
+//! drawn. The fader keeps its drag law and the double-tap reset — no glass, no groove of its own (the body's slot
+//! is the background). They show the current channel's values and report their moves; the app applies them
 //! ([`Wheels`]): PITCH is channel param 4, the pitch wheel, and MOD param 8, MIDI CC 1. There is no toggle for them:
 //! the body image always shows the slots, so a toggle would be a bug.
 //!
-//! - The label line is the fader's own 0.75 U strip, painted in `text` (the fader draws the fill line and the knob
-//!   in the channel colour).
+//! - The top 0.75 U strip stays blank (no label text); the fader draws the fill line and the knob in the
+//!   channel colour.
 //! - A long press opens only `Reset`: the CC link items stay disabled for the channel's own MIDI CC params, so they are
 //!   left out (the CTRL menu still has `Add automation track`).
 //! - Without a channel to play (the master alone), they are disabled, as the keys are.
 
-use eframe::egui::{Align2, Color32, Id, Rect, Ui};
+use eframe::egui::{Color32, Id, Rect, Ui};
 
-use crate::metrics::FontSize;
 use crate::ui::UiCtx;
 use crate::ui::widgets::{Control, ParamMenu, v_fader};
 
 /// The channel params the wheels drive: the pitch wheel and MIDI CC 1.
 pub const PITCH: i32 = 4;
 pub const MOD: i32 = 8;
-/// The label line's height, in U.
+/// The blank strip's height over the fader, in U: no label text is drawn there (the slots are read by colour).
 const LABEL_H: f32 = 0.75;
 
 /// What the wheels did this frame: the values they set, in order (a PITCH release sends its last value, then 0.5),
@@ -32,8 +32,8 @@ pub struct Wheels {
     pub pressed: Option<i32>,
 }
 
-/// Draws `MOD` and `PITCH` in `rects` (left to right) at `values` (MOD's, PITCH's) in the channel colour `channel`, and
-/// returns what they did. `enabled`: there is a channel to play.
+/// Draws the `MOD` and `PITCH` faders in `rects` (left to right) at `values` (MOD's, PITCH's) in the channel
+/// colour `channel`, with no label text over them, and returns what they did. `enabled`: there is a channel to play.
 pub fn wheels(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -43,21 +43,15 @@ pub fn wheels(
     enabled: bool,
 ) -> Wheels {
     let m = cx.m;
-    let text = cx.theme.colors.text.to_color32();
     let mut out = Wheels::default();
     for ((rect, mut v), (name, param, default)) in rects
         .into_iter()
         .zip(values)
         .zip([("MOD", MOD, 0.0), ("PITCH", PITCH, 0.5)])
     {
-        let (label, body) = rect.split_top_bottom_at_y(rect.top() + m.u(LABEL_H));
-        ui.painter().text(
-            label.center(),
-            Align2::CENTER_CENTER,
-            name,
-            m.font_id(FontSize::Pt8),
-            text,
-        );
+        // The top strip stays blank: no label text (the slots are read by colour), so the fader keeps the
+        // whole groove below it.
+        let (_label, body) = rect.split_top_bottom_at_y(rect.top() + m.u(LABEL_H));
         let control = Control {
             menu: ParamMenu::Unbound,
             disabled: !enabled,
@@ -85,7 +79,6 @@ pub fn wheels(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::theme_by_id;
     use crate::ui::offscreen::Offscreen;
     use eframe::egui::{Event, PointerButton, Pos2, Shape, pos2, vec2};
 
@@ -121,27 +114,18 @@ mod tests {
     }
 
     #[test]
-    fn the_wheels_are_labelled_mod_and_pitch_in_text() {
+    fn the_wheels_draw_no_mod_or_pitch_labels() {
+        // The slots are read by colour (red MOD, dark PITCH): no label text over the faders, and the
+        // top 0.75 U strip stays blank.
         let mut rig = Offscreen::new();
-        let ink = theme_by_id(0).colors.text.to_color32();
         let shapes = rig.frame(vec![], &mut |ui, cx| {
             wheels(ui, cx, rects(), Color32::RED, [0.0, 0.5], true);
         });
         let texts = Offscreen::texts(&shapes);
-        assert_eq!(texts, [("MOD".into(), ink), ("PITCH".into(), ink)]);
-        // Each label sits in the top 0.75 U of its wheel.
-        let at = |name: &str| {
-            shapes.iter().find_map(|s| match &s.shape {
-                Shape::Text(t) if t.galley.text() == name => {
-                    Some(t.visual_bounding_rect().center())
-                }
-                _ => None,
-            })
-        };
-        for (name, rect) in ["MOD", "PITCH"].into_iter().zip(rects()) {
-            let c = at(name).unwrap();
-            assert!(rect.contains(c) && c.y < rect.top() + 24.0, "{name} {c:?}");
-        }
+        assert!(
+            !texts.iter().any(|(t, _)| t == "MOD" || t == "PITCH"),
+            "no MOD/PITCH labels: {texts:?}"
+        );
     }
 
     #[test]
@@ -216,8 +200,8 @@ mod tests {
     fn the_fader_knobs_are_rectangular_caps_not_glass_discs() {
         // The knobs are gunmetal caps (a gradient mesh over a rectangular cap), not the glass slider's discs: no
         // circles are painted at all. Each cap is 0.85 of its body wide and 1 U tall, centred on its value: MOD
-        // (0.0) at the track's bottom, PITCH (0.5) at its middle. The rects are 64 wide, 160 tall, the label 24,
-        // the track inset 16 from the body's ends (U = 32).
+        // (0.0) at the track's bottom, PITCH (0.5) at its middle. The rects are 64 wide, 160 tall, the blank
+        // strip 24, the track inset 16 from the body's ends (U = 32).
         let mut rig = Offscreen::new();
         let shapes = rig.frame(vec![], &mut |ui, cx| {
             wheels(ui, cx, rects(), Color32::RED, [0.0, 0.5], true);

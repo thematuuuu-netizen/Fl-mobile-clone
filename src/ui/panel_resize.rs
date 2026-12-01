@@ -312,9 +312,9 @@ mod tests {
             let (u, screen) = (m.u(1.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(540.0, 540.0)));
             let (min, max) = limits(screen);
             let c = collapsed(&m);
-            // The limits: least 0.28 chassis heights, greatest 75 % of the screen.
+            // The limits: least 0.22 chassis heights, greatest 75 % of the screen.
             assert!((max - 0.75 * 540.0).abs() < 1e-3, "max {max}");
-            assert!((min - 0.28 * 540.0 / 2.785).abs() < 1e-3, "min {min}");
+            assert!((min - 0.22 * 540.0 / 2.785).abs() < 1e-3, "min {min}");
             assert_eq!(c, (1.75 * m.u_px()).trunc() / ppp);
             // Still: h' = h; the last move 3 points up throws it 30 points taller.
             assert_eq!(released(8.0 * u, 0.0, (min, max), c, &m), 8.0 * u);

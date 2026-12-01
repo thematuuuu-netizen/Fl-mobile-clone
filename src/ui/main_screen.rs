@@ -78,8 +78,9 @@ const ADD_GAP: f32 = 0.75;
 const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
 /// A disabled icon: `text` at this alpha.
 const DISABLED_ALPHA: f32 = 0.25;
-/// A glass hole button's disc radius, in hole diameters (the v14 glass disc sits inside its socket).
-const PLAY_RING: f32 = 0.4;
+/// A glass hole button's disc radius, in hole diameters (the v14 glass disc fills its socket and overlaps
+/// the rim a little, so it reads as a raised disc, not a flat one inside the hole).
+const PLAY_RING: f32 = 0.52;
 /// A hovered transport button's colours, × this.
 const HOVER_GAIN: f32 = 1.25;
 /// A caption's inset from each side of its slot.
@@ -280,7 +281,9 @@ pub struct ScreenActions {
     pub step: Option<Step>,
     /// SOLO CLIP was clicked.
     pub preview: bool,
-    /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
+    /// GENERATE on the body's left, beside its notch, was clicked (the piano roll only, PR #87): open its
+    /// `Generate` panel. It only shows while the piano roll is the view, so it is absent while a plugin panel
+    /// is open.
     pub generate: bool,
     /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
     pub playhead: Option<u64>,
@@ -401,13 +404,18 @@ impl Regions {
     }
 
     /// The regions with the keyboard settings strip `strip_h` U tall (0: closed) for the body `body`: the strip
-    /// floats over the window's top, full window width, and never takes the keys' room — the keyboard band and the
-    /// window stay as they are ([`strip_rect`]). The window and CONTROL take the body's geometry.
+    /// is a toolbar at the top of the keyboard, floating over the window's top, full window width, and never
+    /// takes the keys' room — the keyboard band and the window stay as they are. The window and CONTROL take the
+    /// body's geometry.
     pub fn with_strip(self, strip_h: f32, body: MidiBody, m: &Metrics) -> Self {
         let panel = Rect::from_min_max(self.transport.min, self.keyboard.max);
+        let window = midi_body::window_rect(panel, body);
         Self {
-            window: midi_body::window_rect(panel, body),
-            strip: strip_rect(midi_body::window_rect(panel, body), strip_h, m),
+            window,
+            strip: Rect::from_x_y_ranges(
+                window.x_range(),
+                window.top()..=window.top() + m.u(strip_h),
+            ),
             ctrl: midi_body::hole_rects(panel, body)[5],
             ..self
         }
@@ -1471,6 +1479,10 @@ impl MainScreen {
                     view: self.keys_view,
                     ..piano
                 };
+                // The keys sit on the chassis: an opaque backing over the whole window, so no raw
+                // body shows through the gaps between the keys.
+                ui.painter()
+                    .rect_filled(rect, 0.0, Color32::from_rgb(0x0a, 0x09, 0x08));
                 actions.keys =
                     keyboard::keyboard(ui, piano, cx, ink, input.settings, input.keyboard);
                 // The keys slide under the window's bezel: the frame shadows over them.
@@ -1818,9 +1830,9 @@ impl MainScreen {
     /// The transport bar: the ten buttons in the body's holes ([`midi_body::hole_rects`]), glass, icons only — no
     /// captions, no dividers, no scale name, no BPM text, no meters drawing (the three monitor rects stay blank, see
     /// below). Sets REWIND's click, the navigation its buttons ask for (the transport's before any other), the `Undo` /
-    /// `Redo` step and the SOLO CLIP click. GENERATE (PR #87) stays in the bar band, right-aligned, piano-roll only.
-    /// The BPM and RAM monitors are blank but keep their taps: the BPM rect opens the TempoEditor, the RAM rect opens
-    /// PROJECT scrolled to the Performance block ([`ScreenActions::performance`]).
+    /// `Redo` step and the SOLO CLIP click. GENERATE (PR #87) is on the body's left, beside its notch (see below),
+    /// piano-roll only. The BPM and RAM monitors are blank but keep their taps: the BPM rect opens the TempoEditor,
+    /// the RAM rect opens PROJECT scrolled to the Performance block ([`ScreenActions::performance`]).
     fn transport(
         &mut self,
         ui: &mut egui::Ui,
@@ -1829,7 +1841,6 @@ impl MainScreen {
         input: ScreenInput,
         actions: &mut ScreenActions,
     ) {
-        let rect = regions.transport;
         let (c, m) = (&cx.theme.colors, cx.m);
         let text = c.text.to_color32();
         let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
@@ -1872,7 +1883,7 @@ impl MainScreen {
         });
         let rewind = BarButton::icon(IconId::Rewind).glass();
         actions.rewind |= button(ui, "REWIND", holes[3], rewind).clicked();
-        // Play: a glass disc of radius 0.4 hole diameters, tinted in the accent — the transport's one primary
+        // Play: a glass disc of radius 0.52 hole diameters, tinted in the accent — the transport's one primary
         // button (prototype v14); a stop square while playing, latched while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), holes[4], false);
         if play.clicked() {
@@ -1917,15 +1928,30 @@ impl MainScreen {
             self.panel_hidden = true;
         }
 
-        // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, at the bar band's right end: it opens the
-        // roll's `Generate` panel. The bar band is the grab zone, but a button there still takes its tap. While the
-        // panel's top is less than 1.5 U from the screen's, the logo corner sits beside it, so the button moves 3.75 U
-        // in.
-        let top = rect.top() - regions.screen.top();
-        let inset = if top < m.u(1.5) { m.u(3.75) } else { 0.0 };
-        let b = m.u(TRANSPORT_H);
+        // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, on the body's left: a small notch tab
+        // at the far left of the leather band under the button row (mirroring the right side's GENERATE tab),
+        // with the GENERATE button beside it. It is on the body, not in the bar band. The notch is a visual
+        // tab only; GENERATE opens the roll's `Generate` panel. Both are sized by the holes' diameter, so they
+        // scale with the body; the band is empty chassis (below the holes, above the window).
         if matches!(input.view, View::PianoRoll(_)) {
-            let at = Rect::from_min_size(pos2(rect.right() - inset - b, rect.top()), Vec2::splat(b));
+            let d = holes[0].width();
+            let top = holes[0].bottom() + 0.15 * d;
+            let notch = Rect::from_min_size(
+                pos2(panel.left() + 0.1 * d, top),
+                vec2(0.35 * d, 0.8 * d),
+            );
+            ui.painter()
+                .rect_filled(notch, 0.25 * d, c.module_fill.to_color32());
+            ui.painter().rect_stroke(
+                notch,
+                0.25 * d,
+                egui::Stroke::new(1.0, text),
+                egui::StrokeKind::Inside,
+            );
+            let at = Rect::from_min_size(
+                pos2(notch.right() + 0.1 * d, top),
+                Vec2::splat(d),
+            );
             let look = BarButton::icon(IconId::Randomize).caption("GENERATE");
             actions.generate = button(ui, "generate", at, look).clicked();
         }
@@ -2097,11 +2123,11 @@ fn bar_response(ui: &mut egui::Ui, id: Id, slot: Rect, disabled: bool) -> egui::
 }
 
 /// A transport button's look over `slot`, with no fill at rest: its icon in `text` (or `look.ink`), over its 6 pt
-/// caption (GENERATE's, in the bar band; the hole buttons have none), inset 0.2 U each side; with `glass`, a v14 glass
-/// disc of radius 0.4 hole diameters under the icon (see the branch below) — the disc sits inside its socket, and a
-/// press sinks it into the socket with real travel, springing back (the spring's own overshoot is the velocity
-/// response); a latched toggle sits half-sunk with an LED under its glass. A hovering mouse (on `response`) brightens
-/// it ×1.25. Disabled, the icon is at α 0.25.
+/// caption (GENERATE's, on the body; the hole buttons have none), inset 0.2 U each side; with `glass`, a v14 glass
+/// disc of radius 0.52 hole diameters under the icon (see the branch below) — the disc fills its socket and overlaps
+/// the rim a little, and a press sinks it into the socket with real travel, springing back (the spring's own
+/// overshoot is the velocity response); a latched toggle sits half-sunk with an LED under its glass. A hovering
+/// mouse (on `response`) brightens it ×1.25. Disabled, the icon is at α 0.25.
 fn paint_bar_button(
     ui: &egui::Ui,
     cx: &UiCtx,
@@ -2175,8 +2201,14 @@ fn paint_bar_button(
     if look.disabled {
         ink = ink.gamma_multiply(DISABLED_ALPHA);
     }
+    // While held, only the icon turns red (the record colour); the glass disc and its tint do not change.
+    let icon_ink = if response.is_pointer_button_down_on() {
+        crate::theme::RECORD_COLOR.to_color32()
+    } else {
+        tone(ink)
+    };
     if let Some(icon) = look.icon {
-        draw_icon(ui.painter(), content, icon, tone(ink), 1.0, m);
+        draw_icon(ui.painter(), content, icon, icon_ink, 1.0, m);
     }
     if !look.caption.is_empty() {
         let at = caption_rect(content)
