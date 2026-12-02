@@ -1012,7 +1012,11 @@ mod tests {
         };
         assert!((1.0..=8.0).contains(&width), "width {width}");
         assert_eq!(rig.settings.key_width, width);
-        assert!(rig.texts().iter().any(|t| t.ends_with(" U")), "{}", rig.texts().join(", "));
+        assert!(
+            rig.texts().iter().any(|t| t.ends_with(" U")),
+            "{}",
+            rig.texts().join(", ")
+        );
         assert!(!rig.texts().iter().any(|t| t == "Auto"));
         rig.actions.clear();
         // Icon 13 toggles two rows, lit while on.

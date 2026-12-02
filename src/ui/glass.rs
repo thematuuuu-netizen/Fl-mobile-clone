@@ -333,7 +333,10 @@ pub fn paint_transport_disc(
         ..highlight
     }
     .to_color32();
-    painter.add(egui::Shape::line(arc(center, r * 0.80, 200.0, 340.0), Stroke::new(1.5, main)));
+    painter.add(egui::Shape::line(
+        arc(center, r * 0.80, 200.0, 340.0),
+        Stroke::new(1.5, main),
+    ));
     // The rim: `rimShade`, a 1 px white ring at α 0.30, its top arc full and its flanks stepped down (the
     // prototype's mask: full over the top 18 %, gone by 56 %); and `rimLight`, the top inner glow at opacity
     // 0.16 — a sharp glow just inside the edge and a softer, deeper one.

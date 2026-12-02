@@ -190,7 +190,14 @@ impl PanelGrab {
     /// pointer. Any touch-down stops the fling. The tap is [`tap`]'s. `allow_zoom` is the keyboard in pickers only: a
     /// pinch there zooms the keys, and the wheel over the scroll zone zooms them too; the panel passes false, so a
     /// pinch does nothing and the wheel scrolls the keys sideways instead.
-    pub fn track(&mut self, ui: &Ui, zone: &Zone, covered: bool, m: &Metrics, allow_zoom: bool) -> Grabbed {
+    pub fn track(
+        &mut self,
+        ui: &Ui,
+        zone: &Zone,
+        covered: bool,
+        m: &Metrics,
+        allow_zoom: bool,
+    ) -> Grabbed {
         let mut out = Grabbed::default();
         let (pressed, down, origin, pos, delta, wheel, zoom, multi, hover) = ui.input(|i| {
             let p = &i.pointer;
@@ -309,7 +316,10 @@ mod tests {
     fn a_let_go_height_follows_its_last_move_ten_times_and_snaps_to_the_limits() {
         for ppp in [1.0, 2.0] {
             let m = metrics(ppp);
-            let (u, screen) = (m.u(1.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(540.0, 540.0)));
+            let (u, screen) = (
+                m.u(1.0),
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(540.0, 540.0)),
+            );
             let (min, max) = limits(screen);
             let c = collapsed(&m);
             // The limits: least 0.22 chassis heights, greatest 75 % of the screen.
@@ -324,7 +334,10 @@ mod tests {
             assert_eq!(released(max - c, 0.0, (min, max), c, &m), max - c);
             // Under min + 0.75 U: the least; at it, it stays.
             assert_eq!(released(min + 0.75 * u - 0.5, 0.0, (min, max), c, &m), min);
-            assert_eq!(released(min + 0.75 * u, 0.0, (min, max), c, &m), min + 0.75 * u);
+            assert_eq!(
+                released(min + 0.75 * u, 0.0, (min, max), c, &m),
+                min + 0.75 * u
+            );
             // The toggle: an open panel collapses to the least; a collapsed one opens to the recent height, at
             // least min + 0.75 U.
             assert_eq!(toggled(min + 1.0 / ppp, 7.0 * u, (min, max), c, &m), min);

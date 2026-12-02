@@ -756,8 +756,16 @@ impl MainMenu {
             control.top() + pad..=control.bottom() - pad,
         );
         let expanded = rest.expand2(vec2(
-            if travelling { m.u(SEGMENTED_EXPAND_X) } else { 0.0 },
-            if travelling { m.u(SEGMENTED_EXPAND_Y) } else { 0.0 },
+            if travelling {
+                m.u(SEGMENTED_EXPAND_X)
+            } else {
+                0.0
+            },
+            if travelling {
+                m.u(SEGMENTED_EXPAND_Y)
+            } else {
+                0.0
+            },
         ));
         let size = expanded.size();
         let mut pill = Rect::from_center_size(

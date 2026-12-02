@@ -66,12 +66,10 @@ use crate::metrics::{FontSize, UI_SCALE_RANGE};
 use crate::midi::device::menu as midi_menu;
 use crate::settings::{BUFFER_SIZES, SOUND_MODES, Settings};
 use crate::theme::{DISABLED_ALPHA, Theme, builtin_themes};
+use crate::ui::UiCtx;
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::scroller::Scroller;
-use crate::ui::widgets::{
-    Button, Control, ParamMenu, button, h_slider, shrink, truncated_text,
-};
-use crate::ui::UiCtx;
+use crate::ui::widgets::{Button, Control, ParamMenu, button, h_slider, shrink, truncated_text};
 
 // Sizes in U (see the module docs).
 /// A control row's height.
@@ -710,15 +708,7 @@ impl SettingsTab {
     /// Draws row `index` in its `rect` (from [`Self::show`]'s layout: a header, a control row or a tall
     /// row, the card's width) and applies its edit. The label and control live in the row inset by
     /// [`ROW_INSET`] from the card's edges; a header's label and chevron sit on the card's edges.
-    fn row(
-        &mut self,
-        ui: &mut Ui,
-        cx: &UiCtx,
-        index: usize,
-        row: &Row,
-        r: Rect,
-        s: &mut Settings,
-    ) {
+    fn row(&mut self, ui: &mut Ui, cx: &UiCtx, index: usize, row: &Row, r: Rect, s: &mut Settings) {
         let (m, colors) = (cx.m, &cx.theme.colors);
         let content = r.shrink2(vec2(m.u(ROW_INSET), 0.0));
         let text = colors.text.to_color32();
@@ -927,13 +917,13 @@ impl SettingsTab {
             }
             Kind::Scan => {
                 ui.interact(r, id, Sense::hover());
-                let (icon, rest) =
-                    content.split_left_right_at_x(content.left() + m.u(SCAN_ICON_W));
+                let (icon, rest) = content.split_left_right_at_x(content.left() + m.u(SCAN_ICON_W));
                 draw_icon(ui.painter(), icon, IconId::WirelessMidi, text, SCAN_ICON, m);
                 label(ui, rest, FontSize::Pt10);
             }
             Kind::Level => {
-                let (line, body) = content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
+                let (line, body) =
+                    content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
                 let (room, percent_room) =
                     line.split_left_right_at_x(line.right() - m.u(PERCENT_W));
                 label(ui, room, FontSize::Pt10);
@@ -949,7 +939,8 @@ impl SettingsTab {
                 h_slider(ui, cx, &c, &mut s.metronome_level, |_| String::new());
             }
             Kind::BufferSize => {
-                let (line, body) = content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
+                let (line, body) =
+                    content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
                 let (room, value_room) =
                     line.split_left_right_at_x(line.right() - m.u(PERCENT_W + 2.5));
                 label(ui, room, FontSize::Pt10);
@@ -1041,7 +1032,8 @@ impl SettingsTab {
                 let (lo, hi) = (*UI_SCALE_RANGE.start() as f32, *UI_SCALE_RANGE.end() as f32);
                 let stored = (s.ui_scale as f32 - lo) / (hi - lo);
                 let mut v = self.scaling.unwrap_or(stored);
-                let (line, body) = content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
+                let (line, body) =
+                    content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
                 let reset = (crate::metrics::DEFAULT_UI_SCALE as f32 - lo) / (hi - lo);
                 let c = Control {
                     bipolar: false,
@@ -1081,11 +1073,14 @@ impl SettingsTab {
             | Kind::InstallSounds => {
                 // A centred-text row in the card, no fill: the whole row is the button.
                 let enabled = !row.kind.disabled();
-                let sense = if enabled { Sense::click() } else { Sense::hover() };
+                let sense = if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
                 let response = ui.interact(r, id, sense);
-                response.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Button, enabled, row.label)
-                });
+                response
+                    .widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, row.label));
                 shrink(
                     ui.painter(),
                     m,
@@ -1161,9 +1156,7 @@ impl SettingsTab {
                 let some = !s.plugin_folders.is_empty();
                 let sense = if some { Sense::click() } else { Sense::hover() };
                 let response = ui.interact(r, id, sense);
-                response.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Button, some, row.label)
-                });
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, some, row.label));
                 shrink(
                     ui.painter(),
                     m,
@@ -2173,10 +2166,7 @@ mod tests {
         // runs from 0.5 U in, 10 pt, in `text`, shrunk into the room left of the switch. The latency
         // toggle ends 2.5 U short of the content's right edge, for `Calibrate`.
         let colors = theme_by_id(0).colors;
-        let (text, control_fill) = (
-            colors.text.to_color32(),
-            colors.control_fill.to_color32(),
-        );
+        let (text, control_fill) = (colors.text.to_color32(), colors.control_fill.to_color32());
         for (ppp, scale) in CONFIGS {
             let rig = Rig::at(ppp, scale, WIDE_U);
             let m = Metrics::from_pixels_per_point(ppp, scale);
@@ -2195,10 +2185,7 @@ mod tests {
                 } else {
                     column_right
                 };
-                let want = Rect::from_x_y_ranges(
-                    rig.left + 2.0 * u..=right,
-                    control.y_range(),
-                );
+                let want = Rect::from_x_y_ranges(rig.left + 2.0 * u..=right, control.y_range());
                 assert!(
                     (control.min - want.min).abs().max_elem() < 0.01,
                     "{at}: {control:?}"
@@ -2259,6 +2246,7 @@ mod tests {
                     });
                     assert_eq!(ink, Some(text), "{at}");
                 }
+            }
         }
     }
 
@@ -2421,7 +2409,11 @@ mod tests {
             let rig = Rig::at(ppp, scale, WIDE_U);
             let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
             let fills = fills(&rig);
-            for label in ["Share logs", "Restore demo songs", "Restore default settings"] {
+            for label in [
+                "Share logs",
+                "Restore demo songs",
+                "Restore default settings",
+            ] {
                 let row = rig.rect_of(row_id(index(label)));
                 // The row is the card's width and 1.5 U tall.
                 assert!(
@@ -2616,7 +2608,10 @@ mod tests {
             "{text:?}"
         );
         let switch = switch_rect(&rig, label, rig.ctx_u());
-        assert!(text.right() <= switch.left(), "{text:?} runs under the switch");
+        assert!(
+            text.right() <= switch.left(),
+            "{text:?} runs under the switch"
+        );
         assert!(rig.texts().contains(&"Calibrate".to_owned()));
         assert!(!rig.tab.calibrate);
         rig.click(calibrate.center());

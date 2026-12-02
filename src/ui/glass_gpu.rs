@@ -299,10 +299,7 @@ impl GpuGlass {
             let (sx, sy, sw, sh) = vp(info.clip_rect);
             gl.scissor(sx, sy, sw, sh);
             gl.enable(eframe::glow::BLEND);
-            gl.blend_func(
-                eframe::glow::SRC_ALPHA,
-                eframe::glow::ONE_MINUS_SRC_ALPHA,
-            );
+            gl.blend_func(eframe::glow::SRC_ALPHA, eframe::glow::ONE_MINUS_SRC_ALPHA);
             gl.bind_vertex_array(Some(vao));
             gl.draw_arrays(eframe::glow::TRIANGLE_STRIP, 0, 4);
             gl.bind_vertex_array(None);
@@ -361,7 +358,10 @@ unsafe fn compile_program(
             if gl.get_shader_compile_status(shader) {
                 Some(shader)
             } else {
-                eprintln!("glass_gpu: shader failed: {}", gl.get_shader_info_log(shader));
+                eprintln!(
+                    "glass_gpu: shader failed: {}",
+                    gl.get_shader_info_log(shader)
+                );
                 gl.delete_shader(shader);
                 None
             }
@@ -376,7 +376,10 @@ unsafe fn compile_program(
         if gl.get_program_link_status(program) {
             Some(program)
         } else {
-            eprintln!("glass_gpu: link failed: {}", gl.get_program_info_log(program));
+            eprintln!(
+                "glass_gpu: link failed: {}",
+                gl.get_program_info_log(program)
+            );
             gl.delete_program(program);
             None
         }
@@ -406,29 +409,27 @@ pub fn paint_gpu_glass_rect(
         let dark = colors.is_dark();
         let callback = egui::PaintCallback {
             rect,
-            callback: Arc::new(eframe::egui_glow::CallbackFn::new(
-                move |info, painter| {
-                    let gl = painter.gl();
-                    let mut state = state.lock();
-                    // The glass rect in screen points: the callback's viewport is the same rect with the
-                    // layer's transform applied (the menu's opening slide), so the shader, the quad and
-                    // the backdrop copy all agree in screen space.
-                    let screen_rect = rect.translate(info.viewport.min - rect.min);
-                    // SAFETY: egui calls the callback while painting, with the GL context current.
-                    unsafe {
-                        state.paint(
-                            gl,
-                            &info,
-                            screen_rect,
-                            radius,
-                            thickness,
-                            lift,
-                            fill_alpha,
-                            dark,
-                        );
-                    }
-                },
-            )),
+            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
+                let gl = painter.gl();
+                let mut state = state.lock();
+                // The glass rect in screen points: the callback's viewport is the same rect with the
+                // layer's transform applied (the menu's opening slide), so the shader, the quad and
+                // the backdrop copy all agree in screen space.
+                let screen_rect = rect.translate(info.viewport.min - rect.min);
+                // SAFETY: egui calls the callback while painting, with the GL context current.
+                unsafe {
+                    state.paint(
+                        gl,
+                        &info,
+                        screen_rect,
+                        radius,
+                        thickness,
+                        lift,
+                        fill_alpha,
+                        dark,
+                    );
+                }
+            })),
         };
         painter.add(callback);
     }

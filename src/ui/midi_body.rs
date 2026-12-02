@@ -16,7 +16,10 @@
 //! `.png.b64` text next to this module — the same pattern as the fonts in [`crate::fonts`] — and decoded once,
 //! the first time the panel draws, then cached as a texture per context.
 
-use eframe::egui::{Color32, ColorImage, Context, Id, Pos2, Rect, Shape, TextureHandle, TextureOptions, Vec2, pos2, vec2};
+use eframe::egui::{
+    Color32, ColorImage, Context, Id, Pos2, Rect, Shape, TextureHandle, TextureOptions, Vec2, pos2,
+    vec2,
+};
 
 use crate::metrics::Metrics;
 
@@ -41,11 +44,7 @@ pub enum MidiBody {
 impl MidiBody {
     /// The body for a stored id; anything else is black.
     pub fn from_id(id: u8) -> Self {
-        if id == 1 {
-            Self::White
-        } else {
-            Self::Black
-        }
+        if id == 1 { Self::White } else { Self::Black }
     }
 
     /// The stored id.
@@ -230,13 +229,19 @@ pub fn key_rect(panel: Rect, body: MidiBody) -> Rect {
 /// ([`Geom::fader_travel`]).
 pub fn fader_travel_y(panel: Rect, body: MidiBody) -> (f32, f32) {
     let g = geom(body);
-    (at(panel, 0.0, g.fader_travel[0]).y, at(panel, 0.0, g.fader_travel[1]).y)
+    (
+        at(panel, 0.0, g.fader_travel[0]).y,
+        at(panel, 0.0, g.fader_travel[1]).y,
+    )
 }
 
 /// The fader cap's size in the `panel`, in points ([`Geom::fader_cap`]).
 pub fn fader_cap_size(panel: Rect, body: MidiBody) -> Vec2 {
     let g = geom(body);
-    vec2(g.fader_cap[0] * panel.width(), g.fader_cap[1] * chassis_height(panel.width()))
+    vec2(
+        g.fader_cap[0] * panel.width(),
+        g.fader_cap[1] * chassis_height(panel.width()),
+    )
 }
 
 /// The keyboard window in the `panel`: the keys, pads and sample row live here, and only here.
@@ -254,11 +259,7 @@ pub fn slot_rects(panel: Rect, body: MidiBody, m: &Metrics) -> [Rect; 2] {
     let g = geom(body);
     let half = 0.019 * panel.width();
     let label = m.u(0.75);
-    [
-        (g.slot_mod_x, g.slot_mod),
-        (g.slot_pitch_x, g.slot_pitch),
-    ]
-    .map(|(x, [top, bottom])| {
+    [(g.slot_mod_x, g.slot_mod), (g.slot_pitch_x, g.slot_pitch)].map(|(x, [top, bottom])| {
         let c = at(panel, x, 0.0).x;
         let y0 = at(panel, 0.0, top).y - label;
         let y1 = at(panel, 0.0, bottom).y;
@@ -270,7 +271,8 @@ pub fn slot_rects(panel: Rect, body: MidiBody, m: &Metrics) -> [Rect; 2] {
 /// meters must not be drawn over them.
 pub fn monitor_rects(panel: Rect, body: MidiBody) -> [Rect; 3] {
     let g = geom(body);
-    g.monitors.map(|[x0, y0, x1, y1]| Rect::from_min_max(at(panel, x0, y0), at(panel, x1, y1)))
+    g.monitors
+        .map(|[x0, y0, x1, y1]| Rect::from_min_max(at(panel, x0, y0), at(panel, x1, y1)))
 }
 
 /// Standard base64, whitespace ignored and `=` padding ending the data — the same decoder as the fonts in
@@ -376,8 +378,14 @@ mod tests {
             let g = geom(body);
             // Holes across, in order, inside the chassis and on one line; the window inside it too.
             assert!(g.hole_x.windows(2).all(|w| w[0] < w[1]), "{body:?}");
-            assert!(g.hole_x.iter().all(|&x| (0.0..1.0).contains(&x)), "{body:?}");
-            assert!(g.hole_y.iter().all(|&y| (0.0..1.0).contains(&y)), "{body:?}");
+            assert!(
+                g.hole_x.iter().all(|&x| (0.0..1.0).contains(&x)),
+                "{body:?}"
+            );
+            assert!(
+                g.hole_y.iter().all(|&y| (0.0..1.0).contains(&y)),
+                "{body:?}"
+            );
             // The pill three sit a little higher than the main seven (the prototype's measurement).
             assert!(g.hole_y[7] < g.hole_y[0], "{body:?}");
             // Every disc caps its hole (the prototype's ~1.55×), and the key area covers the window.
@@ -398,15 +406,24 @@ mod tests {
                 g.fader_travel[0] > g.slot_mod[0] && g.fader_travel[1] < g.slot_mod[1],
                 "{body:?} travel inside the slots"
             );
-            assert!(g.window[0] < g.window[2] && g.window[1] < g.window[3], "{body:?}");
+            assert!(
+                g.window[0] < g.window[2] && g.window[1] < g.window[3],
+                "{body:?}"
+            );
             assert!(
                 g.window.iter().all(|&v| (0.0..1.0).contains(&v)),
                 "{body:?}"
             );
             // Slots left of the window, MOD on the left, PITCH on the right (the app's order).
             assert!(g.slot_mod_x < g.slot_pitch_x, "{body:?}");
-            assert!(g.slot_mod_x < g.window[0] && g.slot_pitch_x < g.window[0], "{body:?}");
-            assert!(g.slot_pitch[0] < g.slot_pitch[1] && g.slot_mod[0] < g.slot_mod[1], "{body:?}");
+            assert!(
+                g.slot_mod_x < g.window[0] && g.slot_pitch_x < g.window[0],
+                "{body:?}"
+            );
+            assert!(
+                g.slot_pitch[0] < g.slot_pitch[1] && g.slot_mod[0] < g.slot_mod[1],
+                "{body:?}"
+            );
             for r in g.monitors {
                 assert!(r[0] < r[2] && r[1] < r[3], "{body:?}");
                 assert!((r[1] - g.hole_y[0]).abs() < 0.05, "{body:?}");
@@ -421,7 +438,10 @@ mod tests {
 
     #[test]
     fn the_stored_bodies_decode_to_their_pngs() {
-        for (body, size) in [(MidiBody::Black, [2560, 1440]), (MidiBody::White, [2720, 1536])] {
+        for (body, size) in [
+            (MidiBody::Black, [2560, 1440]),
+            (MidiBody::White, [2720, 1536]),
+        ] {
             let png = decode_b64(match body {
                 MidiBody::Black => include_str!("../../assets/midi/chassis-black.png.b64"),
                 MidiBody::White => include_str!("../../assets/midi/chassis-white.png.b64"),

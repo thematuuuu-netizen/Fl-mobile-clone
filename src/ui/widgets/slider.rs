@@ -109,7 +109,16 @@ pub fn v_fader(
     let (m, colors) = (cx.m, &cx.theme.colors);
     let (_, body, _) = c.strips(m);
     let len = travel.end() - travel.start();
-    let (response, v) = drag_control(ui, cx, c, value, Law::Track { len, horizontal: false });
+    let (response, v) = drag_control(
+        ui,
+        cx,
+        c,
+        value,
+        Law::Track {
+            len,
+            horizontal: false,
+        },
+    );
     let painter = ui.painter();
     let down = primary_down_on(ui, &response);
     // The display value on the prototype's y spring. With the animations off it sits at the value, so tests
@@ -120,7 +129,10 @@ pub fn v_fader(
     // display is the value, so this stays 0 and the cap keeps its resting size.
     let key = c.id.with("fader_v");
     let dt = ui.ctx().input(|i| i.stable_dt).max(0.0);
-    let prev = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(centre_y);
+    let prev = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(key))
+        .unwrap_or(centre_y);
     let vel = if dt > 0.0 && (dv - v).abs() > 1e-4 {
         (centre_y - prev) / dt
     } else {
@@ -138,7 +150,10 @@ pub fn v_fader(
         580.0,
         34.0,
     );
-    let size = vec2(cap_size.x * sc * (1.0 + 0.4 * stretch), cap_size.y * sc * (1.0 - stretch));
+    let size = vec2(
+        cap_size.x * sc * (1.0 + 0.4 * stretch),
+        cap_size.y * sc * (1.0 - stretch),
+    );
     let cap = Rect::from_center_size(pos2(body.center().x, centre_y), size);
     // The cap's corner radius, and the cap's top/bottom at `x`: the corner arc inside the radius, the edge
     // outside it. The gradient and the ridges follow the rounded boundary, so no square corner sticks out.
@@ -154,8 +169,16 @@ pub fn v_fader(
         let dy = (r * r - (x - ccx) * (x - ccx)).max(0.0).sqrt();
         let corner = x < cap.left() + r || x > cap.right() - r;
         (
-            if corner { cap.top() + r - dy } else { cap.top() },
-            if corner { cap.bottom() - r + dy } else { cap.bottom() },
+            if corner {
+                cap.top() + r - dy
+            } else {
+                cap.top()
+            },
+            if corner {
+                cap.bottom() - r + dy
+            } else {
+                cap.bottom()
+            },
         )
     };
     // The ground shadow under the cap: the prototype's soft ellipse, a pill a little wider than the cap, its
@@ -168,7 +191,10 @@ pub fn v_fader(
     // The gunmetal cap: the prototype's seven-stop horizontal gradient (or the theme's two stops disabled),
     // as a mesh whose strips follow the rounded boundary.
     let stops: &[(f32, Color32)] = if c.disabled {
-        &[(0.0, colors.control_fill.to_color32()), (1.0, colors.menu_fill.to_color32())]
+        &[
+            (0.0, colors.control_fill.to_color32()),
+            (1.0, colors.menu_fill.to_color32()),
+        ]
     } else {
         &[
             (0.0, Color32::from_rgb(0x33, 0x36, 0x3c)),
@@ -247,10 +273,14 @@ pub fn v_fader(
     // 12 px tall — inside the cap, so its square corners never leave it.
     let hi = Rect::from_x_y_ranges(
         cap.left() + 6.0 / 58.0 * cap.width()..=cap.right() - 6.0 / 58.0 * cap.width(),
-        cap.top() + 5.0 / 72.0 * cap.height()
-            ..=cap.top() + 17.0 / 72.0 * cap.height(),
+        cap.top() + 5.0 / 72.0 * cap.height()..=cap.top() + 17.0 / 72.0 * cap.height(),
     );
-    buttons::gradient(painter, hi, Color32::from_white_alpha(128), Color32::from_white_alpha(13));
+    buttons::gradient(
+        painter,
+        hi,
+        Color32::from_white_alpha(128),
+        Color32::from_white_alpha(13),
+    );
     // The centre line: a vertical white (red for MOD) bar, 5 px wide, inset 9 px top and bottom, with a 1 px
     // dark outline.
     let lw = 5.0 / 58.0 * cap.width();
@@ -258,7 +288,11 @@ pub fn v_fader(
         cap.center().x - lw / 2.0..=cap.center().x + lw / 2.0,
         cap.top() + 9.0 / 72.0 * cap.height()..=cap.bottom() - 9.0 / 72.0 * cap.height(),
     );
-    painter.rect_filled(line.expand(1.0), 3.0 / 58.0 * cap.width(), Color32::from_black_alpha(115));
+    painter.rect_filled(
+        line.expand(1.0),
+        3.0 / 58.0 * cap.width(),
+        Color32::from_black_alpha(115),
+    );
     painter.rect_filled(
         line,
         3.0 / 58.0 * cap.width(),

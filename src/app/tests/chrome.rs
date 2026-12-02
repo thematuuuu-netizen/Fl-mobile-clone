@@ -782,8 +782,7 @@ fn fader_rects(panel_u: f32) -> ([egui::Rect; 2], (f32, f32)) {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let r = regions_at(panel_u);
     let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
-    let slots =
-        crate::ui::midi_body::slot_rects(panel, crate::ui::midi_body::MidiBody::Black, &m);
+    let slots = crate::ui::midi_body::slot_rects(panel, crate::ui::midi_body::MidiBody::Black, &m);
     let groove = slots[1].with_min_y(slots[1].top() + 0.75 * U);
     (slots, (groove.top() + 0.5 * U, groove.bottom() - 0.5 * U))
 }
@@ -791,10 +790,7 @@ fn fader_rects(panel_u: f32) -> ([egui::Rect; 2], (f32, f32)) {
 /// The keyboard settings button (its hole) and the strip's icon 13 on a panel `panel_u` U tall.
 fn settings_buttons(panel_u: f32) -> (Pos2, Pos2) {
     let r = regions_at(panel_u);
-    (
-        KEYBOARD_SETTINGS,
-        pos2(1037.5, r.window.top() + 1.74 * U),
-    )
+    (KEYBOARD_SETTINGS, pos2(1037.5, r.window.top() + 1.74 * U))
 }
 
 #[test]
@@ -1715,10 +1711,7 @@ fn an_armed_strum_slide_records_two_separate_notes() {
     rig.frame(vec![]);
     // Strum's 16-point cells from the keys' top + 2: the top two are indices 11 (G5, 79) and 10 (E5, 76).
     let top = regions_at(5.0).window.top();
-    let (first, second) = (
-        pos2(264.3, top + 10.0),
-        pos2(264.3, top + 26.0),
-    );
+    let (first, second) = (pos2(264.3, top + 10.0), pos2(264.3, top + 26.0));
     rig.rec.0.borrow_mut().tick = 2 * ppq;
     rig.press(first);
     rig.rec.0.borrow_mut().tick = 2 * ppq + ppq / 2;

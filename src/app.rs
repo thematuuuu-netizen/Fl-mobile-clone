@@ -1970,7 +1970,12 @@ impl HoneydewApp {
 /// The panel's sizes after the `toggleKeyboardPanel` shortcut on the screen `screen`, the collapsed height
 /// `c`: the tap toggle's height ([`panel_resize::toggled`], through the release snap), also the recent height when it
 /// is over the panel's minimum.
-fn toggle_snapped(settings: &Settings, c: f32, screen: egui::Rect, m: &Metrics) -> panel_resize::Sizes {
+fn toggle_snapped(
+    settings: &Settings,
+    c: f32,
+    screen: egui::Rect,
+    m: &Metrics,
+) -> panel_resize::Sizes {
     let u = m.u(1.0);
     let (preferred, recent) = (
         settings.preferred_kbd_size * u,
@@ -2284,9 +2289,7 @@ impl HoneydewApp {
                 // covers the bar; any other overlay but the strip covers everything.
                 let over = |o: &Overlay| !matches!(o, Overlay::Rack(_) | Overlay::KeyboardSettings);
                 let covered = self.nav.overlays.iter().any(over);
-                let grabbed = self
-                    .main_screen
-                    .grab(ui, &metrics, covered, screen);
+                let grabbed = self.main_screen.grab(ui, &metrics, covered, screen);
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
@@ -3092,8 +3095,14 @@ mod tests {
         assert_eq!(r.window.top(), WINDOW_TOP);
         let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
         let body = crate::ui::midi_body::MidiBody::Black;
-        assert_eq!(PLAY, crate::ui::midi_body::hole_rects(panel, body)[4].center());
-        assert_eq!(REV, crate::ui::midi_body::hole_rects(panel, body)[3].center());
+        assert_eq!(
+            PLAY,
+            crate::ui::midi_body::hole_rects(panel, body)[4].center()
+        );
+        assert_eq!(
+            REV,
+            crate::ui::midi_body::hole_rects(panel, body)[3].center()
+        );
     }
 
     fn button_event(pos: Pos2, pressed: bool) -> egui::Event {

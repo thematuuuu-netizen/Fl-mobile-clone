@@ -8,7 +8,7 @@ use crate::metrics::Metrics;
 use crate::settings::Settings;
 use crate::ui::midi_body::MidiBody;
 use crate::ui::piano_roll::notes::in_scale;
-use crate::ui::{buttons, midi_body, Finger, UiCtx, fingers, focus_lost, widgets};
+use crate::ui::{Finger, UiCtx, buttons, fingers, focus_lost, midi_body, widgets};
 
 /// A black key's width, as a share of a white key's (1.4 U on a 2 U white key).
 const BLACK_KEY_W: f32 = 0.7;
@@ -346,7 +346,16 @@ pub fn keyboard(
     input: KeyInput,
     bezel: Option<Rect>,
 ) -> Played {
-    keyboard_at(ui, Id::new("keyboard"), piano, cx, channel, settings, input, bezel)
+    keyboard_at(
+        ui,
+        Id::new("keyboard"),
+        piano,
+        cx,
+        channel,
+        settings,
+        input,
+        bezel,
+    )
 }
 
 /// [`keyboard`] as the widget `id`: a second keyboard, beside the panel's (the preset picker's keys, #98).
@@ -445,7 +454,9 @@ pub fn keyboard_at(
     let sides = Rect::from_x_y_ranges(piano.rect.x_range(), Rangef::EVERYTHING);
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(sides));
     let lit = held | input.sounding;
-    paint(&painter, &rows, cx, channel, settings, input, &press, lit, bezel);
+    paint(
+        &painter, &rows, cx, channel, settings, input, &press, lit, bezel,
+    );
     played
 }
 
@@ -551,7 +562,12 @@ fn paint(
                 vec2(-1.5 * sp, -1.5 * sp),
                 Color32::from_rgba_unmultiplied(60, 52, 40, 48),
             );
-            fill_path(painter, &path, vec2(2.0 * sp, 2.0 * sp), Color32::from_white_alpha(122));
+            fill_path(
+                painter,
+                &path,
+                vec2(2.0 * sp, 2.0 * sp),
+                Color32::from_white_alpha(122),
+            );
             // The ivory base, so the key reads matte ivory even where the gradient is not drawn.
             fill(r.body, IVORY_MID);
             // The vertical gradient (top → mid → bottom) and the horizontal sheen, as meshes over the base.
@@ -606,10 +622,7 @@ fn paint(
                 fill(
                     Rect::from_min_max(
                         pos2(r.body.right() - nr * r.body.width(), r.body.top()),
-                        pos2(
-                            r.body.right(),
-                            r.body.top() + NOTCH_DEPTH * r.body.height(),
-                        ),
+                        pos2(r.body.right(), r.body.top() + NOTCH_DEPTH * r.body.height()),
                     ),
                     KEY_BACKING,
                 );
@@ -853,7 +866,9 @@ fn mesh_rect(mesh: &mut egui::Mesh, rect: Rect, color: Color32) {
 /// the key's MIDI number, so neighbouring keys do not share a pattern.
 fn grain(painter: &egui::Painter, rect: Rect, seed: u8) {
     let mut mesh = egui::Mesh::default();
-    let mut h = u32::from(seed).wrapping_mul(2654435761).wrapping_add(0x9e37_79b9);
+    let mut h = u32::from(seed)
+        .wrapping_mul(2654435761)
+        .wrapping_add(0x9e37_79b9);
     let n = ((rect.width() * rect.height()) / 24.0) as u32;
     for _ in 0..n.min(64) {
         h = h.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -866,7 +881,11 @@ fn grain(painter: &egui::Painter, rect: Rect, seed: u8) {
         } else {
             Color32::from_black_alpha((h % 77) as u8)
         };
-        mesh_rect(&mut mesh, Rect::from_min_size(pos2(x, y), vec2(1.0, 1.0)), color);
+        mesh_rect(
+            &mut mesh,
+            Rect::from_min_size(pos2(x, y), vec2(1.0, 1.0)),
+            color,
+        );
     }
     painter.add(mesh);
 }
@@ -964,7 +983,9 @@ pub fn key_name(midi: u8, root: bool, middle_c_is_c4: bool) -> String {
 /// buttons draw over them. When the stored body does not decode, the flat fill is the whole backdrop.
 pub fn panel_backdrop(painter: &egui::Painter, panel: Rect, body: MidiBody, cx: &UiCtx) {
     painter.rect_filled(panel, 0.0, cx.theme.colors.background.to_color32());
-    if let Some(shape) = midi_body::body_shape(painter.ctx(), midi_body::image_rect(panel, body), body) {
+    if let Some(shape) =
+        midi_body::body_shape(painter.ctx(), midi_body::image_rect(panel, body), body)
+    {
         painter.add(shape);
     }
 }
@@ -1900,7 +1921,12 @@ mod tests {
             12.0 * U + 0.075 * 2.0 * U,
         ];
         for (k, c) in black.iter().zip(centres) {
-            assert_eq!(k.x, Rangef::new(c - 0.7 * U, c + 0.7 * U), "midi {}", k.midi);
+            assert_eq!(
+                k.x,
+                Rangef::new(c - 0.7 * U, c + 0.7 * U),
+                "midi {}",
+                k.midi
+            );
         }
     }
 
@@ -1972,7 +1998,10 @@ mod tests {
         assert_eq!(b.label, Rect::from_x_y_ranges(141.0..=179.0, 600.0..=821.5));
         // Fully pressed it sinks p · BH · 0.0098 = 2.352 px, and the label's t grows by 0.08 U to 237.
         let pressed = black_px(c_sharp.x, y, u, 1.0);
-        assert_eq!(pressed.body, Rect::from_x_y_ranges(140.0..=180.0, 602.0..=842.0));
+        assert_eq!(
+            pressed.body,
+            Rect::from_x_y_ranges(140.0..=180.0, 602.0..=842.0)
+        );
         assert_eq!(pressed.label.bottom(), 828.5);
     }
 
@@ -1987,10 +2016,7 @@ mod tests {
         let blacks: Vec<Rect> = (keys.iter().filter(|k| k.black).take(5))
             .map(|k| black_px(k.x, y, u, 0.0).body)
             .collect();
-        for (body, b) in blacks
-            .iter()
-            .zip([160.65, 349.35, 667.25, 850.0, 1032.75])
-        {
+        for (body, b) in blacks.iter().zip([160.65, 349.35, 667.25, 850.0, 1032.75]) {
             let b: f32 = b;
             assert_eq!(body.left(), (b - 39.75 / 2.0).trunc(), "{b}");
             assert_eq!(body.right(), (b + 39.75 / 2.0).trunc(), "{b}");
@@ -2416,9 +2442,7 @@ mod tests {
             let out = ctx.run(RawInput::default(), |ctx| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
-                        panel_backdrop(ui.painter(), panel, body, &cx)
-                    });
+                    .show(ctx, |ui| panel_backdrop(ui.painter(), panel, body, &cx));
             });
             // (The egui panel paints a transparent rect of its own.)
             let shapes: Vec<egui::Shape> = (out.shapes.into_iter().map(|s| s.shape))
@@ -2430,7 +2454,11 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(rects, vec![(panel, colors.background.to_color32())], "ppp {ppp}");
+            assert_eq!(
+                rects,
+                vec![(panel, colors.background.to_color32())],
+                "ppp {ppp}"
+            );
             let meshes: Vec<&egui::Mesh> = (shapes.iter())
                 .filter_map(|s| match s {
                     egui::Shape::Mesh(mesh) => Some(mesh.as_ref()),

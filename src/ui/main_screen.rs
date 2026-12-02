@@ -1322,7 +1322,13 @@ impl MainScreen {
     /// height at once, so the frame lays the panel out where the finger is; let go, it settles by
     /// [`panel_resize::released`], returned for the settings. `covered`: an overlay other than the rack and the strip
     /// is open (the rack never lies over the bar). Its scroll moves the keys in the chrome; the panel never zooms.
-    pub fn grab(&mut self, ui: &egui::Ui, m: &Metrics, covered: bool, screen: Rect) -> Option<Sizes> {
+    pub fn grab(
+        &mut self,
+        ui: &egui::Ui,
+        m: &Metrics,
+        covered: bool,
+        screen: Rect,
+    ) -> Option<Sizes> {
         let zone = self.zone.clone().filter(|_| !self.panel_hidden)?;
         let grabbed = self.grab.track(ui, &zone, covered, m, false);
         self.grabbed = grabbed;
@@ -1498,16 +1504,8 @@ impl MainScreen {
             let enabled = input.keyboard.enabled;
             let (top, bottom) = midi_body::fader_travel_y(panel, body);
             let cap = midi_body::fader_cap_size(panel, body);
-            actions.wheels = wheels::wheels(
-                ui,
-                cx,
-                rects,
-                ink,
-                input.wheels,
-                enabled,
-                top..=bottom,
-                cap,
-            );
+            actions.wheels =
+                wheels::wheels(ui, cx, rects, ink, input.wheels, enabled, top..=bottom, cap);
             if let Some(&(_, v)) = (actions.wheels.moves.iter()).rfind(|m| m.0 == wheels::PITCH) {
                 self.pitch_bent = v != 0.5;
             }
@@ -1908,7 +1906,10 @@ impl MainScreen {
             cx,
             &play,
             discs[4],
-            BarButton::icon(icon).glass().lit(self.playing).off(!self.playing),
+            BarButton::icon(icon)
+                .glass()
+                .lit(self.playing)
+                .off(!self.playing),
         );
         let control = BarButton::icon(IconId::Knob).glass();
         if button(ui, "CONTROL", discs[5], control).clicked() {
@@ -1991,11 +1992,7 @@ fn transport_tips(
         (solo.then_some(discs[6]), "Solo clip", None),
         (Some(discs[7]), "Undo", Some("undo")),
         (Some(discs[8]), "Redo", Some("redo")),
-        (
-            Some(discs[9]),
-            "Hide keyboard panel",
-            Some("showTransport"),
-        ),
+        (Some(discs[9]), "Hide keyboard panel", Some("showTransport")),
         (Some(monitors[1]), "Tempo", Some("showTempo")),
         (Some(monitors[2]), "CPU and RAM", None),
     ];
