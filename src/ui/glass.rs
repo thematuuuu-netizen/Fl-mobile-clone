@@ -236,6 +236,17 @@ pub const TAB: Standard = Standard {
     blur: 0.0,
 };
 
+/// The segmented-control group (the main menu's tab row): the repo's `GlassSegmentedControl`, whose
+/// indicator is the tab-bar lens at the segmented scale (aberration 1.7 over an 8.8 band, the repo's
+/// `IndicatorLensOptics.segmentedControl`). The refraction and dispersion are the tab bar's (the segmented
+/// control is its cousin); the GPU shader uses the repo's raw values instead (IOR 1.15, CA 0.5, thickness
+/// 20 for the indicator, 30 for the platter — see [`crate::ui::glass_gpu`]).
+pub const SEGMENTED: Standard = Standard {
+    refraction: 0.35,
+    dispersion: 0.090,
+    blur: 0.0,
+};
+
 /// The dialog/sheet group; lands in a later rollout piece.
 pub const DIALOG: Standard = Standard {
     refraction: 0.85,
@@ -391,6 +402,14 @@ mod tests {
         );
         assert_eq!(
             TAB,
+            Standard {
+                refraction: 0.35,
+                dispersion: 0.090,
+                blur: 0.0
+            }
+        );
+        assert_eq!(
+            SEGMENTED,
             Standard {
                 refraction: 0.35,
                 dispersion: 0.090,

@@ -48,6 +48,9 @@ pub mod sample_row;
 pub mod anim;
 pub mod gesture;
 pub mod glass;
+// The real GPU Liquid Glass (the repo's shaders on the phone's GPU); the simulated glass above is the
+// fallback wherever the glow backend is not up.
+pub mod glass_gpu;
 // The keyboard panel's hand resize and scroll zone.
 pub mod panel_resize;
 // The pitch and mod wheels.

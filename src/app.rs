@@ -397,6 +397,10 @@ impl HoneydewApp {
 
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup_context(&cc.egui_ctx);
+        // The GPU Liquid Glass: compile its shaders on the GL context (if the glow backend is up) and
+        // record whether it is ready, so the glass surfaces know whether to refract or fall back.
+        #[cfg(not(target_os = "ios"))]
+        crate::ui::glass_gpu::init(&cc.egui_ctx, cc.gl.as_deref());
         let storage = settings::storage();
         let fresh =
             (storage.as_deref()).is_none_or(|s| s.get_string(settings::STORAGE_KEY).is_none());

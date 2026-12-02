@@ -119,6 +119,112 @@ pub fn press_lift_with(ctx: &Context, id: Id, active: bool, stiffness: f32, damp
     spring_with(ctx, id, if active { 1.0 } else { 0.0 }, stiffness, damping)
 }
 
+// The iOS selection lens' jelly (sdegenaar/liquid_glass_widgets, `IndicatorJellyPhysics.native`,
+// measured from a native iOS 27.2 `UITabBar`): after a tap, the edge facing the destination is pulled
+// ahead while the pill thins; on landing, the trailing edge overshoots the leading one, so the pill
+// narrows and bulges. While a finger drags, the trailing edge only lags. Lengths are fractions of the
+// lens width; the durations below are the springs' own (the app's [`spring_with`] runs them).
+
+/// The travel stretch's target after a tap (the visible peak is lower, ≈ 0.12, the pulse relaxing first).
+pub const JELLY_TRAVEL_STRETCH: f32 = 0.19;
+/// The vertical thinning per unit of travel stretch.
+pub const JELLY_TRAVEL_THINNING: f32 = 0.55;
+/// The extra vertical flattening while the pill travels after a tap.
+pub const JELLY_TRAVEL_FLATTEN: f32 = 0.04;
+/// The trailing-edge spring's overshoot is the landing squish; the squish grows with distance and is
+/// capped here.
+pub const JELLY_MAX_COMPRESSION: f32 = 0.4;
+/// Where the landing squish is anchored, 0 (the centre) to 1 (the leading edge stays fully pinned).
+pub const JELLY_SQUISH_ANCHOR: f32 = 0.95;
+/// The vertical bulge per unit of landing squish.
+pub const JELLY_COMPRESSION_BULGE: f32 = 1.15;
+/// The largest drag stretch; the trailing edge's lag is soft-limited toward it.
+pub const JELLY_MAX_DRAG_STRETCH: f32 = 0.12;
+/// The vertical thinning per unit of drag stretch.
+pub const JELLY_DRAG_THINNING: f32 = 0.65;
+
+/// The selection lens' deformation at one moment: its horizontal scale, its vertical scale, and the
+/// horizontal shift of its centre as a fraction of its width (positive = right). Ported from the repo's
+/// `IndicatorJelly.resolve` (the non-oscillator path: the drag deformation is the trailing-edge lag, not
+/// the fitted acceleration oscillator, which the app has no frame history for).
+///
+/// `lead` / `trail` are the position spring's and the trailing-edge spring's current values, in segment
+/// units (0..`item_count` − 1); `direction` is +1 (rightwards) or −1 (leftwards), the last travel's
+/// direction; `stretch` is the signed travel stretch and `flatten` the travel flattening.
+pub fn jelly(
+    lead: f32,
+    trail: f32,
+    item_count: usize,
+    direction: f32,
+    dragging: bool,
+    stretch: f32,
+    flatten: f32,
+) -> (f32, f32, f32) {
+    if item_count < 2 || !lead.is_finite() || !trail.is_finite() {
+        return (1.0, 1.0, 0.0);
+    }
+    // The lead–trail separation, in cell widths.
+    let separation = lead - trail;
+    let mut right = stretch.max(0.0);
+    let mut left = stretch.min(0.0);
+    let mut scale_y = 1.0 - JELLY_TRAVEL_THINNING * stretch.abs() - flatten;
+    if dragging {
+        // While dragging, the trailing edge only lags; it never squishes.
+        let lag = soft_limit(separation.abs(), JELLY_MAX_DRAG_STRETCH);
+        if separation >= 0.0 {
+            left -= lag;
+        } else {
+            right += lag;
+        }
+        scale_y -= JELLY_DRAG_THINNING * lag;
+    } else {
+        let direction = if direction >= 0.0 { 1.0 } else { -1.0 };
+        let overshoot = -separation * direction;
+        if overshoot > 0.0 {
+            let squish = overshoot.min(JELLY_MAX_COMPRESSION);
+            let anchor = JELLY_SQUISH_ANCHOR.clamp(0.0, 1.0);
+            let trailing = squish * (1.0 + anchor) / 2.0;
+            let leading = squish * (1.0 - anchor) / 2.0;
+            if direction > 0.0 {
+                left += trailing;
+                right -= leading;
+            } else {
+                right -= trailing;
+                left += leading;
+            }
+            scale_y *= 1.0 + JELLY_COMPRESSION_BULGE * squish;
+        }
+        // Pin the leading edge at the end of the track, as UIKit does: the position spring's overshoot
+        // and the relaxing travel stretch become squish instead of pushing the pill past the last cell.
+        let end = (item_count - 1) as f32;
+        if direction > 0.0 {
+            let past = (lead - end) + right;
+            if past > 0.0 {
+                right -= past;
+            }
+        } else {
+            let past = -lead - left;
+            if past > 0.0 {
+                left += past;
+            }
+        }
+    }
+    (
+        (1.0 + right - left).max(0.05),
+        scale_y.max(0.05),
+        (right + left) / 2.0,
+    )
+}
+
+/// The repo's soft limit: `x` eased toward `cap` (a tanh-like curve, so a lag never quite reaches its cap).
+fn soft_limit(x: f32, cap: f32) -> f32 {
+    if cap <= 0.0 {
+        return 0.0;
+    }
+    let e = (-2.0 * x / cap).exp();
+    cap * (1.0 - e) / (1.0 + e)
+}
+
 /// This frame's time step in seconds, at most 0.1 s: a stalled frame is one short step. Tests run at 60 fps whatever
 /// time their input reports (their rigs step the clock in tenths, for gestures).
 fn frame_dt(ctx: &Context) -> f32 {

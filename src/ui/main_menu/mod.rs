@@ -3,14 +3,15 @@
 //! narrower (or portrait); a drag on its left edge widens or narrows it, and the width is kept in the settings:
 //! - a header with `Help` at the left, the close X at the right, and centred between them the logo glyph, [`APP_NAME`]
 //!   and our version;
-//! - the tab row `SONGS PROJECT SETTINGS UPDATES` across the panel in equal cells, the active tab underlined in `text`
-//!   (no UPDATES on the web, which is always current; #66);
+//! - a glass segmented control `SONGS PROJECT SETTINGS UPDATES` across the panel (a glass platter with
+//!   a sliding indicator pill under the selected tab's label; no UPDATES on the web, which is always
+//!   current; #66);
 //! - the active tab below.
 //!
 //! [`MainMenu::show`] paints it and returns what the user asked for as a [`MainMenuAction`]; the app routes those
 //! (opening, saving …). The close X, a click outside the panel, or Escape closes the menu; the header itself does not.
 //! SETTINGS shows the [`SettingsTab`] in [`shell_layout`]'s content rect; its `Theme creator` `Edit` shows the THEME
-//! CREATOR page there ([`theme_creator`]), with SETTINGS still underlined and the app behind undimmed. `Help` opens
+//! CREATOR page there ([`theme_creator`]), with the pill still under SETTINGS and the app behind undimmed. `Help` opens
 //! the Help menu.
 
 use eframe::egui::{
@@ -69,6 +70,28 @@ const SHEET_RADIUS: f32 = 0.5;
 const EDGE_REACH: f32 = 0.3;
 const HEADER_H: f32 = 1.75;
 const TAB_H: f32 = 1.25;
+/// The segmented control's height: the repo's `GlassDefaults.heightControl` (32 pt), one U in the app.
+/// The labels are 8 pt — the repo's 13 pt is the literal conversion, but the app's Pt6 is too small for
+/// a touch UI's primary navigation, so one step up (the label keeps the same ratio to the control as
+/// the old 10 pt label to its 1.25 U strip). The selected label is magnified 1.16× inside the lens
+/// (the repo's `IndicatorLensOptics.magnification`).
+const SEGMENTED_H: f32 = 1.0;
+const SEGMENTED_LABEL_PT: f32 = 8.0;
+const SEGMENTED_LENS_MAG: f32 = 1.16;
+/// The indicator's overshoot past a segment while it travels, in U (the repo's
+/// `IndicatorLensOptics.segmentedControl` expansion, 12 px horizontal / 8 px vertical).
+const SEGMENTED_EXPAND_X: f32 = 0.375;
+const SEGMENTED_EXPAND_Y: f32 = 0.25;
+/// The indicator's spring while it travels (the app's house spring, 340 / 24); while a finger drags it
+/// the spring is stiff enough to track 1:1.
+const SEGMENTED_SPRING_STIFFNESS: f32 = 340.0;
+const SEGMENTED_SPRING_DAMPING: f32 = 24.0;
+const SEGMENTED_DRAG_STIFFNESS: f32 = 2000.0;
+const SEGMENTED_DRAG_DAMPING: f32 = 80.0;
+/// The trailing edge's spring: slow (the repo's `trailingDuration` 660 ms), so it lags and squishes.
+const SEGMENTED_TRAIL_STIFFNESS: f32 = 90.0;
+/// The trailing edge's damping (critically damped, so it never rings past the lead).
+const SEGMENTED_TRAIL_DAMPING: f32 = 12.0;
 /// Inset of the header, tab strip and content from the panel's edges, and the gap under the tab strip.
 const PAD: f32 = 0.5;
 const GAP: f32 = 0.25;
@@ -80,8 +103,6 @@ const CLOSE_ICON: f32 = 0.6;
 const TAB_HOVER_ALPHA: f32 = 0.05;
 /// A tab label too wide for its cell keeps this many characters after its middle ellipsis.
 const TAB_TAIL_K: usize = 5;
-/// The pressed tab's (and row's) lighter box: `text` at this alpha over the panel.
-const PRESSED_ALPHA: f32 = 0.15;
 /// A text field's empty-field hint and selection fill: `text` at this alpha. Not a disabled state (that is
 /// [`DISABLED_ALPHA`]), though the same value.
 const HINT_ALPHA: f32 = 0.3;
@@ -513,42 +534,10 @@ impl MainMenu {
             });
         }
 
-        // Tab row: equal cells, each label 10 pt and centred in its cell, a middle ellipsis keeping 5 tail characters
-        // when the cell is too narrow. The current tab is underlined (2t) along its cell's bottom; under the mouse a
-        // cell lights (`text` α 0.05). The menu's chrome is browser text: the `Browser font:` setting's face.
-        let font = m.font_id_browser(FontSize::Pt10);
-        let cell_w = l.tabs.width() / Tab::ALL.len() as f32;
-        for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let left = l.tabs.left() + i as f32 * cell_w;
-            let cell = Rect::from_x_y_ranges(left..=left + cell_w, l.tabs.y_range());
-            let response =
-                crate::ui::focus::interact(ui, cell, id.with(("tab", i)), Sense::click());
-            let painter = ui.painter();
-            if crate::ui::widgets::hovered(ui, &response) {
-                painter.rect_filled(cell, 0.0, text.gamma_multiply(TAB_HOVER_ALPHA));
-            }
-            if response.is_pointer_button_down_on() {
-                pressed_box(painter, cell, cx);
-            }
-            let label = cell.shrink2(vec2(m.u(GAP), 0.0));
-            let center = Align2::CENTER_CENTER;
-            truncated(
-                painter,
-                label,
-                center,
-                tab.label(),
-                font.clone(),
-                text,
-                TAB_TAIL_K,
-            );
-            if tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator) {
-                let line = cell.with_min_y(cell.bottom() - 2.0 * m.t());
-                painter.rect_filled(line, 0.0, text);
-            }
-            if response.clicked() {
-                self.tab = tab;
-            }
-        }
+        // The tab row is a glass segmented control (see `segmented_control`): a glass platter across
+        // the panel with a sliding glass indicator pill under the selected tab's label. The menu's
+        // chrome is browser text: the `Browser font:` setting's face.
+        self.segmented_control(ui, cx, &l, id);
 
         // The active tab.
         let page = TSTransform::from_translation(vec2(page_dx, 0.0));
@@ -599,6 +588,246 @@ impl MainMenu {
             action = Some(MainMenuAction::Close);
         }
         action
+    }
+
+    /// The tab row as a glass segmented control (the repo's `GlassSegmentedControl`): a glass platter
+    /// across the panel with a sliding glass indicator pill under the selected tab's label. The pill
+    /// springs between segments with the iOS jelly (stretch while travelling, squish on landing); a drag
+    /// moves it 1:1 and the release snaps to the nearest segment. The selected label is magnified 1.16×
+    /// inside the lens; the unselected ones are `text` at 60 %. The menu's chrome is browser text.
+    fn segmented_control(&mut self, ui: &mut Ui, cx: &UiCtx, l: &ShellLayout, id: Id) {
+        let m = cx.m;
+        let c = &cx.theme.colors;
+        let text = c.text.to_color32();
+        let n = Tab::ALL.len();
+        let control = Rect::from_center_size(
+            l.tabs.center(),
+            vec2(l.panel.width() - 2.0 * m.u(PAD), m.u(SEGMENTED_H)),
+        );
+        // The tab the pill sits under: SETTINGS while the theme creator shows (it has no cell).
+        let shown = |tab: Tab| match tab {
+            Tab::ThemeCreator => Tab::Settings,
+            tab => tab,
+        };
+        let selected = Tab::ALL
+            .iter()
+            .position(|&t| t == shown(self.tab))
+            .unwrap_or(0);
+        let seg_w = control.width() / n as f32;
+        let pad = m.t();
+        let cid = id.with("segmented");
+        let ctx = ui.ctx();
+        let response = crate::ui::focus::interact(ui, control, cid, Sense::click_and_drag());
+        // A drag's anchor: the pointer's x and the pill's lead where the drag started. The anchor is
+        // taken from the frame before, so a drag that starts mid-flight grabs the pill where it is (its
+        // presentation value), not where it is headed.
+        let drag_key = cid.with("drag");
+        if response.drag_started() {
+            let at = response.interact_pointer_pos().unwrap_or(control.center());
+            let anchor_lead = ctx
+                .data(|d| d.get_temp::<f32>(cid.with("lead now")))
+                .unwrap_or(selected as f32);
+            ctx.data_mut(|d| d.insert_temp(drag_key, Some((at.x, anchor_lead))));
+        }
+        let drag = ctx
+            .data(|d| d.get_temp::<Option<(f32, f32)>>(drag_key))
+            .flatten();
+        let dragging = drag.is_some() && response.is_pointer_button_down_on();
+        // A tap selects the segment under the pointer; a drag's release snaps to the nearest segment
+        // from the pill's last position (the repo's projected-momentum snap is simplified to the
+        // nearest segment). Both update the tab before the springs below run, so the pill heads
+        // straight for the new segment.
+        if response.clicked() {
+            if let Some(at) = response.interact_pointer_pos() {
+                let seg = ((at.x - control.left()) / seg_w).floor() as i32;
+                let seg = seg.clamp(0, (n - 1) as i32) as usize;
+                if seg != selected {
+                    self.tab = Tab::ALL[seg];
+                }
+            }
+        }
+        if response.drag_stopped() {
+            let lead_now = ctx
+                .data(|d| d.get_temp::<f32>(cid.with("lead now")))
+                .unwrap_or(selected as f32);
+            let seg = lead_now.round().clamp(0.0, (n - 1) as f32) as usize;
+            if seg != selected {
+                self.tab = Tab::ALL[seg];
+            }
+        }
+        if response.drag_stopped() || response.clicked() {
+            ctx.data_mut(|d| d.insert_temp(drag_key, None::<(f32, f32)>));
+        }
+        let selected = Tab::ALL
+            .iter()
+            .position(|&t| t == shown(self.tab))
+            .unwrap_or(0);
+        // The pill's lead: a drag moves it 1:1 from its anchor (rubber-banded past the ends); otherwise
+        // it springs to the selected segment.
+        let target = if dragging {
+            let (anchor_x, anchor_lead) = drag.unwrap();
+            let at = response.interact_pointer_pos().unwrap_or(control.center());
+            rubber_band(anchor_lead + (at.x - anchor_x) / seg_w, 0.0, (n - 1) as f32)
+        } else {
+            selected as f32
+        };
+        let (stiffness, damping) = if dragging {
+            (SEGMENTED_DRAG_STIFFNESS, SEGMENTED_DRAG_DAMPING)
+        } else {
+            (SEGMENTED_SPRING_STIFFNESS, SEGMENTED_SPRING_DAMPING)
+        };
+        let lead = crate::ui::anim::spring_with(ctx, cid.with("lead"), target, stiffness, damping);
+        ctx.data_mut(|d| d.insert_temp(cid.with("lead now"), lead));
+        // The trailing edge chases the same target slowly, so it lags the lead and squishes on landing.
+        let trail = crate::ui::anim::spring_with(
+            ctx,
+            cid.with("trail"),
+            target,
+            SEGMENTED_TRAIL_STIFFNESS,
+            SEGMENTED_TRAIL_DAMPING,
+        );
+        // The travel direction: where the pill is headed (the last travel, once it has settled).
+        let mut direction = ctx
+            .data(|d| d.get_temp::<f32>(cid.with("direction")))
+            .unwrap_or(1.0);
+        if (target - lead).abs() > 0.01 {
+            direction = if target > lead { 1.0 } else { -1.0 };
+            ctx.data_mut(|d| d.insert_temp(cid.with("direction"), direction));
+        }
+        let travelling = (target - lead).abs() > 0.05;
+        // The travel stretch: it rises while the pill travels and relaxes once it has settled.
+        let stretch = crate::ui::anim::spring_with(
+            ctx,
+            cid.with("stretch"),
+            if travelling {
+                direction * crate::ui::anim::JELLY_TRAVEL_STRETCH
+            } else {
+                0.0
+            },
+            SEGMENTED_SPRING_STIFFNESS,
+            SEGMENTED_SPRING_DAMPING,
+        );
+        let flatten = if travelling {
+            crate::ui::anim::JELLY_TRAVEL_FLATTEN
+        } else {
+            0.0
+        };
+        // The lift (the glass bloom): up while pressed, dragged or travelling, down when it rests.
+        let lift = crate::ui::anim::press_lift_with(
+            ctx,
+            cid.with("lift"),
+            response.is_pointer_button_down_on() || travelling,
+            SEGMENTED_SPRING_STIFFNESS,
+            SEGMENTED_SPRING_DAMPING,
+        );
+        let (scale_x, scale_y, offset_x) =
+            crate::ui::anim::jelly(lead, trail, n, direction, dragging, stretch, flatten);
+        // The platter: the glass capsule across the panel (the repo's container layer, thickness 30).
+        let painter = ui.painter();
+        crate::ui::glass_gpu::paint_gpu_glass_rect(
+            painter,
+            control,
+            control.height() / 2.0,
+            c,
+            crate::ui::glass_gpu::PLATTER_THICKNESS,
+            0.0,
+        );
+        // A segment under the mouse lights faintly, as the old tab row's cells did.
+        if let Some(at) = response.hover_pos() {
+            let seg = ((at.x - control.left()) / seg_w).floor() as i32;
+            if (0..n as i32).contains(&seg) {
+                let hover = Rect::from_x_y_ranges(
+                    control.left() + seg as f32 * seg_w..=control.left() + (seg + 1) as f32 * seg_w,
+                    control.y_range(),
+                );
+                painter.rect_filled(
+                    hover,
+                    hover.height() / 2.0,
+                    text.gamma_multiply(TAB_HOVER_ALPHA),
+                );
+            }
+        }
+        // The indicator pill: the selected segment's cell, padded by the hairline, stretched and
+        // flattened by the jelly while it travels and expanded past the cell while it travels (the
+        // repo's 12 px / 8 px overshoot). The jelly pins its leading edge at the track's ends; the
+        // expansion is clamped back inside the platter so the pill never pokes past its ends.
+        let rest = Rect::from_x_y_ranges(
+            control.left() + lead * seg_w + pad..=control.left() + (lead + 1.0) * seg_w - pad,
+            control.top() + pad..=control.bottom() - pad,
+        );
+        let expanded = rest.expand2(vec2(
+            if travelling { m.u(SEGMENTED_EXPAND_X) } else { 0.0 },
+            if travelling { m.u(SEGMENTED_EXPAND_Y) } else { 0.0 },
+        ));
+        let size = expanded.size();
+        let mut pill = Rect::from_center_size(
+            expanded.center() + vec2(offset_x * expanded.width(), 0.0),
+            vec2(size.x * scale_x, size.y * scale_y),
+        );
+        let inner = control.shrink(pad);
+        if pill.left() < inner.left() {
+            pill = pill.translate(vec2(inner.left() - pill.left(), 0.0));
+        }
+        if pill.right() > inner.right() {
+            pill = pill.translate(vec2(inner.right() - pill.right(), 0.0));
+        }
+        crate::ui::glass_gpu::paint_gpu_glass_rect(
+            painter,
+            pill,
+            pill.height() / 2.0,
+            c,
+            crate::ui::glass_gpu::INDICATOR_THICKNESS,
+            lift,
+        );
+        // The labels sit crisp on top of the glass (as the user's prototype's `#tabsLayer` does): the
+        // magnified one is the segment the pill is over while dragging, else the selected one; the
+        // unselected ones are `text` at 60 %. The magnification follows the pill's position, not a
+        // smooth lens refraction (that would need the labels inside the shader's pass).
+        let magnified = if dragging {
+            lead.round().clamp(0.0, (n - 1) as f32) as usize
+        } else {
+            selected
+        };
+        for (i, tab) in Tab::ALL.into_iter().enumerate() {
+            let label = Rect::from_x_y_ranges(
+                control.left() + i as f32 * seg_w..=control.left() + (i + 1) as f32 * seg_w,
+                control.y_range(),
+            );
+            let label = label.shrink2(vec2(m.u(GAP), 0.0));
+            let (font, color) = if i == magnified {
+                (
+                    m.font_id_browser_pt(SEGMENTED_LABEL_PT * SEGMENTED_LENS_MAG),
+                    text,
+                )
+            } else {
+                (
+                    m.font_id_browser_pt(SEGMENTED_LABEL_PT),
+                    text.gamma_multiply(0.6),
+                )
+            };
+            truncated(
+                painter,
+                label,
+                Align2::CENTER_CENTER,
+                tab.label(),
+                font,
+                color,
+                TAB_TAIL_K,
+            );
+        }
+    }
+}
+
+/// Rubber-band: `x` past its `[lo, hi]` bounds moves at a fraction of the pointer's speed, so the pill
+/// resists being dragged off the track (the repo's overdrag resistance, simplified to a fixed ratio).
+fn rubber_band(x: f32, lo: f32, hi: f32) -> f32 {
+    const RESISTANCE: f32 = 0.3;
+    if x < lo {
+        lo + (x - lo) * RESISTANCE
+    } else if x > hi {
+        hi + (x - hi) * RESISTANCE
+    } else {
+        x
     }
 }
 
@@ -767,17 +996,6 @@ pub(crate) fn light_button(
         b.disabled = true;
     }
     button(ui, cx, &b, true).clicked()
-}
-
-/// The lighter box behind a pressed tab or row.
-fn pressed_box(painter: &Painter, rect: Rect, cx: &UiCtx) {
-    let box_color = cx
-        .theme
-        .colors
-        .text
-        .to_color32()
-        .gamma_multiply(PRESSED_ALPHA);
-    painter.rect_filled(rect, 0.0, box_color);
 }
 
 /// A dark (`background`) one-line text field filling `rect`, in `text` at `FontSize::Pt10`, with `hint` dimmed while

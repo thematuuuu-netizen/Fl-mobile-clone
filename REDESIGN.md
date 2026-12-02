@@ -784,3 +784,205 @@ but its definition was dropped — `NOTCH_DEPTH = 0.62` restored
 (the picker has no bezel; the panel passes its key area).
 The pre-existing CI fmt failure and the Windows
 `parallel_racks…` test failure are untouched.
+
+## 14. Piece 1e — the main-menu segmented control + iOS settings glass (2026-12-02)
+
+User order 2026-12-02 22:12 (with a screenshot of the Help dialog):
+replace the main menu's plain underline tab row (SONGS / PROJECT /
+SETTINGS / UPDATES) with a segmented control exactly like the
+sdegenaar repo's `GlassSegmentedControl`, iPhone-like, and make the
+settings environment exactly like iPhone Liquid Glass — grouped
+sections, glass surfaces, iOS switches, spacing per the repo and the
+`apple-design` skill. Scope: ONLY the tab row → segmented control and
+the settings tab presentation. The MIDI panel, transport buttons,
+faders and Lemon plugins are untouched.
+
+### The segmented control — the repo's `GlassSegmentedControl`
+
+`src/ui/main_menu/mod.rs`, `MainMenu::segmented_control` (replaces
+the old tab-row loop; `panel()` calls it where the loop was). The
+control is the panel width less 2·PAD, 1.0 U tall, centred in the old
+tab strip. Values from the repo (all in `~/workspace/research/
+sdegenaar`, `glass_segmented_control.dart` +
+`segmented_control_internal.dart` + `glass_defaults.dart`):
+
+- Height 1.0 U (repo `heightControl` 32 pt); capsule platter
+  (radius = height/2); indicator padding = the hairline `t` (repo
+  2 px); indicator border radius concentric (platter radius − 2 px).
+- Platter glass: thickness 30, blur 3, CA 0.5, lightIntensity 2,
+  IOR 1.15. Indicator glass: thickness 20, blur 0, CA 0.5,
+  lightIntensity 2, IOR 1.15, glass colour white α 0.1, saturation
+  1.5. Indicator lens = `IndicatorLensOptics.segmentedControl`
+  (aberration 1.7, band 8.8 — the tab-bar lens at the segmented
+  scale). Selected label magnified 1.16× inside the lens.
+- Labels: Pt8, not the literal Pt6 the repo's 13 pt converts to
+  (too small for a touch UI's primary navigation — one step up; the
+  ratio to the control matches the old 10 pt label to its 1.25 U
+  strip). Selected = `text`, unselected = `text` at 60 %.
+- Indicator expansion while travelling: 0.375 U horizontal /
+  0.25 U vertical (repo 12/8 px). Press/drag glow: soft white
+  ~12 % opacity — the lift spring (`press_lift_with`, 340/24)
+  brightens the glass from within.
+- Hover: the hovered cell lights faintly, `text` α 0.05 (the old
+  tab row's behaviour, kept).
+- Draw order: platter → hover → indicator pill → labels crisp on
+  top (as the user's prototype's `#tabsLayer` does).
+
+Interaction: one `focus::interact` over the whole control with
+`Sense::click_and_drag()`. A tap selects the segment under the
+pointer; a drag moves the pill 1:1 from its anchor (the anchor is
+taken from the previous frame's stored lead, so a mid-flight grab
+uses the presentation value) and the release snaps to the nearest
+segment from the pill's last position (the repo's projected-momentum
+snap is simplified to nearest-segment; momentum projection is not
+implemented). Rubber-banding past the ends (fixed 0.3 resistance).
+Springs (`crate::ui::anim::spring_with`): lead 340/24 (the house
+spring), 2000/80 while dragging (near-rigid 1:1), trail 90/12 (the
+repo's ~660 ms trailing duration). The displayed tab is SETTINGS
+while the theme creator shows (it has no cell), as the old underline
+did. The magnified label is the segment the pill is over while
+dragging, else the selected one — the magnification follows the
+pill's position, not a smooth lens refraction (that would need the
+labels inside the shader's pass).
+
+### The jelly — `src/ui/anim.rs`, `jelly()`
+
+Ported from the repo's `IndicatorJelly.resolve` (non-oscillator
+path; `indicator_jelly.dart`, measured from a native iOS 27.2
+UITabBar): travelStretch 0.19 (visible peak ≈ 0.12), travelThinning
+0.55, travelFlatten 0.04, squishAnchor 0.95, compressionBulge 1.15,
+maxCompression 0.4, maxDragStretch 0.12, dragThinning 0.65.
+`jelly(lead, trail, item_count, direction, dragging, stretch,
+flatten)` returns (scale_x, scale_y, offset_x as a fraction of the
+pill width); lead/trail are in segment units. Simplifications: no
+explicit 120 ms travel-stretch hold and no 280 ms flatten hold
+(the stretch/flatten springs relax once the pill has settled); the
+`_DragJellyOscillator` (ω=26, ζ=0.36) is NOT ported — while dragging
+the deformation is the repo's fallback trailing-edge lag
+(`soft_limit`, tanh-like); the leading-edge pinning at the track
+ends is ported, and the pill is also clamped inside the platter's
+inner rect.
+
+### The settings — iOS inset grouped sections (`src/ui/settings_tab.rs`)
+
+- Each section is a glass rounded-rect card (`paint_glass`,
+  radius 10/32 U ≈ the repo's 10 pt), with a small-caps grey header
+  above it (Pt8, `colors.label_secondary()` = text at 60 %, the
+  colon kept — "MIDI:", "AUDIO:" — so the main-menu test marker
+  still finds it), chevron at the right end, still clickable to
+  collapse. Sections are 0.5 U apart.
+- Rows inside with hairline separators between them (not under the
+  last row): 1 px, `colors.separator()` (menu_fill), inset 0.5 U
+  from the card's left edge. Row height 1.5 U; the level,
+  buffer-size and scaling rows 2 U (a label line and the slider
+  under it); header height 0.75 U. Column inset unchanged
+  (2.0 U / 0.5 U narrow). Labels and controls are inset 0.5 U from
+  the card's edges.
+- Toggles are iOS switches: 51 × 31 pt, green #34C759 when on,
+  `control_fill` grey when off, white thumb (2 pt in from the
+  track's ends, sliding on the house spring, swelling 8 % while
+  pressed), label left (Pt10, `text`, shrunk into the room left of
+  the switch). The whole row is the control — a tap on the label
+  flips it. The latency toggle is still 2.5 U shorter, with
+  `Calibrate` (2.5 U) at the right end while ON.
+- Full-width buttons (`Share logs`, `Restore demo songs`, `Restore
+  default settings`, `Forget my plugin folders`, …) are centred-text
+  rows in a card, no fill. Every setting and its order are
+  unchanged — only presentation, spacing and the toggle look.
+  Accessibility kept: `WidgetInfo::selected(WidgetType::Checkbox,
+  …)` for toggles, `WidgetInfo::labeled(WidgetType::Button, …)`
+  for the buttons.
+- The old `pill_toggle` / `Pill` / `Shape` / `primary_down_live` /
+  `pressed` imports are gone from this file (the toggle is drawn
+  by the new `draw_switch` helper); `pill_toggle` itself is
+  untouched and still used elsewhere.
+- Cards use the SIMULATED glass (`paint_glass`); the GPU glass is
+  only for the segmented control (the cards are content-layer
+  surfaces, not floating navigation — per the WWDC rule, glass only
+  on the floating layer).
+
+### The GPU glass — `src/ui/glass_gpu.rs` (new)
+
+The real refraction, on the phone's GPU, for the segmented control
+(the transport discs keep their simulated glass for now — this
+piece does not touch them). Verified against eframe/egui 0.33.3
+(the pinned version; master has since removed glow from the
+default features, but 0.33.3 still has it).
+
+- `HoneydewApp::new` (`src/app.rs:398`) calls
+  `glass_gpu::init(&cc.egui_ctx, cc.gl.as_deref())` (gated
+  `#[cfg(not(target_os = "ios"))]`): it compiles the GLSL program
+  once and records readiness in egui temp data
+  (`"gpu glass ready"`). On iOS there is no `gl`, so the flag is
+  never set and everything falls back.
+- `paint_gpu_glass_rect(painter, rect, radius, colors, thickness,
+  lift)` / `paint_gpu_glass_disc(...)`: when glow is ready, they
+  add an `egui::PaintCallback` (`egui_glow::CallbackFn::new`, the
+  callback's `info.viewport` / `clip_rect` / `pixels_per_point` /
+  `screen_size_px` are the verified 0.33.3 fields); otherwise they
+  fall back to `glass::paint_glass` / `paint_glass_disc`, so no
+  surface is ever undrawn on any backend (desktop wgpu, web, iOS).
+- In the callback, `glCopyTexSubImage2D` copies the framebuffer
+  region behind the rect (expanded by half the smaller side — the
+  repo's `maxReach`) into the backdrop texture (points → framebuffer
+  px via `pixels_per_point`, Y flipped via `screen_size_px[1]`,
+  clamped to the screen; the texture is reallocated when the
+  capture size changes), then a TRIANGLE_STRIP quad draws the
+  refraction shader. A GL error sets `failed`, so later frames fall
+  back. The glass rect in screen points is
+  `rect.translate(info.viewport.min - rect.min)` — the callback's
+  viewport is the same rect with the layer's transform applied
+  (the menu's opening slide), so the shader, the quad and the
+  backdrop copy agree in screen space.
+- Fragment shader (GLSL ES 3.00): rounded-box SDF; dome normal
+  from the repo's geometry pass (n_cos =
+  clamp((thickness + sd)/thickness, 0, 1), n_sin =
+  √(1 − n_cos²), normalXY = grad·n_cos, normalZ =
+  √(1 − dot(nXY, nXY))); Snell refraction at IOR 1.15
+  (`refr = refract((0,0,−1), N, 1/1.15)`, `refractLen =
+  (height + baseHeight)/|refr.z|`, baseHeight = thickness·8,
+  reach clamped to half the smaller side); 3-tap CA (R at disp·1.25,
+  G at disp, B at disp·0.75 with CA 0.5); meniscus darkening band
+  ≈ 4.8 pt; subtle top-edge rim light only, from 135° (never the
+  banned archisvaze full-ring rim); resting fill = the theme's
+  `glass_fill` alpha mixed over the refraction; press lift +15 luma.
+  Constants: IOR 1.15, `INDICATOR_THICKNESS` 20, `PLATTER_THICKNESS`
+  30, `CHROMATIC_ABERRATION` 0.5, `MENISCUS_BAND` 4.8.
+- `glass.rs` gains a `SEGMENTED` standard const (refraction 0.35,
+  dispersion 0.090, blur 0.0 — the tab bar's values; the GPU shader
+  uses the repo's raw values instead), pinned by
+  `the_v14_standard_is_recorded_verbatim`.
+
+### Files changed (one commit)
+
+`src/ui/glass_gpu.rs` (new), `src/ui/main_menu/mod.rs`,
+`src/ui/settings_tab.rs`, `src/ui/anim.rs`, `src/ui/glass.rs`,
+`src/ui/mod.rs`, `src/app.rs`, `REDESIGN.md` (this file).
+
+### CI note
+
+No local compile is possible on the VM (no Rust toolchain; a full
+build OOMs). The code is written against the verified 0.33.3 APIs
+(`CallbackFn::new`, `Painter::gl()`, `PaintCallbackInfo`'s fields,
+`copy_tex_sub_image_2d`) and hand-checked line by line; the
+settings and main-menu tests are rewritten for the new layout (the
+old toggle-bar, pill-dot and 2 U-pitch tests are replaced, not
+kept). The one API uncertainty: the individual `glow` `HasContext`
+method names are standard stable glow methods, not individually
+verified, and the `ViewportInPixels` field names were not verified
+— the implementation computes the GL viewport/scissor manually
+from the verified fields instead. If CI is red on `fmt --check`,
+check whether it is this piece's lines or the pre-existing failure
+from `ba05265f` (see §13).
+
+### Next step
+
+The user's phone verdict on the new APK: the segmented control
+(the pill's travel and landing, the drag, the glass), and the
+settings (grouped cards, iOS switches, spacing). OPEN: the
+segmented control's glass is the first GPU glass in the app — if
+it misbehaves on the phone (a black pill, a wrong backdrop, a
+crash), the fallback is the simulated glass and the fix is in
+`glass_gpu.rs` only. The transport discs are the next candidate
+for the GPU glass (`paint_gpu_glass_disc` already exists for them),
+once this piece is approved.

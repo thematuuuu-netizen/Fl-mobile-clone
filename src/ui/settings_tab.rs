@@ -1,19 +1,18 @@
-//! The SETTINGS tab of the main menu: one scrolling column of section headers and rows, editing a [`Settings`].
+//! The SETTINGS tab of the main menu: iOS-style inset grouped sections, editing a [`Settings`].
 //!
-//! The row pitch is 2 U, a control row 1.5 U (centred in its pitch), and the content column is the page's left + 2 U,
-//! wide W - 4 U, or 0.5 U in from each side on a page under 20 U wide (the page is the menu panel: the tab hands this
-//! its panel-wide page). The list scrolls by the pixel, with a thin `text` scrollbar (t wide, α 0.5) 0.25 U from the
-//! page's right edge while it can scroll. Section headers are FontSize 4; each one after the first has a divider (1 px
-//! `text` α 0.18) centred in the top 0.5 U of its row.
-//! Every toggle is the label-right pill in a rect that starts 0.5 U left of the column and ends at its right edge: the
-//! rect is a `menuFill` bar (x 1.15 while pressed), the pill is centred 0.75 U in from its left, and the label runs
-//! from 1.7 U to 0.2 U short of the right edge, 10 pt, always in `text`, drawn plain (it overflows when long). The
-//! whole rect is the control, so a tap on the label flips the toggle too. The latency compensation toggle is 2.5 U shorter, and
-//! `Calibrate`, 2.5 U wide, takes the right end of its row. The bar is the colour of the menu body (`menuFill`), so it
-//! is invisible at rest and shows only while pressed; the pill's on-dot is `text` (the root context colour, nothing in
-//! the menu sets another) and its off-dot `menuFill`. The full-width buttons (`Share logs`, `Restore demo songs`,
-//! `Restore default settings`, ...) are `text` fills, the light ones; `Scan Bluetooth MIDI Devices` is a `menuFill`
-//! fill, so it reads as plain text with an icon.
+//! Each section is a glass rounded-rect card with a small-caps grey header above it (8 pt, `label_secondary`),
+//! and its rows inside with hairline separators between them (not under the last row). The content column is
+//! the page's left + 2 U, wide W - 4 U, or 0.5 U in from each side on a page under 20 U wide (the page is the
+//! menu panel: the tab hands this its panel-wide page). A control row is 1.5 U; the level, buffer-size and
+//! scaling rows are 2 U (a label line and the slider under it); a header is 0.75 U; sections are 0.5 U apart.
+//! The list scrolls by the pixel, with a thin `text` scrollbar (t wide, α 0.5) 0.25 U from the page's right
+//! edge while it can scroll. Every toggle is an iOS switch at the row's right end (51 × 31 pt, green #34C759
+//! when on, `controlFill` grey when off, a white thumb), the label to its left, 10 pt, always in `text`,
+//! shrunk into the room left of the switch. The whole row is the control, so a tap on the label flips the
+//! toggle too. The latency compensation toggle is 2.5 U shorter, and `Calibrate`, 2.5 U wide, takes the right
+//! end of its row. The full-width buttons (`Share logs`, `Restore demo songs`, `Restore default settings`,
+//! ...) are centred-text rows in a card, with no fill; `Scan Bluetooth MIDI Devices` is a plain row with an
+//! icon.
 //!
 //! Wide light buttons are 6 × 1 U (at most half the column) and
 //! full-width ones 1 U tall; the metronome row is a 1 U label line with the level in percent on the right and the
@@ -58,7 +57,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    Align2, Color32, DragValue, Id, Pos2, Rect, Response, Sense, Shape, TextEdit, Ui, UiBuilder,
+    Align2, Color32, DragValue, Id, Pos2, Rect, Response, Sense, TextEdit, Ui, UiBuilder,
     WidgetInfo, WidgetType, vec2,
 };
 
@@ -70,28 +69,36 @@ use crate::theme::{DISABLED_ALPHA, Theme, builtin_themes};
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::scroller::Scroller;
 use crate::ui::widgets::{
-    Button, Control, ParamMenu, Pill, button, h_slider, pill_toggle, pressed, shrink,
-    truncated_text,
+    Button, Control, ParamMenu, button, h_slider, shrink, truncated_text,
 };
-use crate::ui::{UiCtx, primary_down_live};
+use crate::ui::UiCtx;
 
 // Sizes in U (see the module docs).
-/// Every row takes this much of the list.
-const ROW_PITCH: f32 = 2.0;
-/// A control row's height, centred in its pitch.
+/// A control row's height.
 const ROW_H: f32 = 1.5;
+/// A section header's height.
+const HEADER_H: f32 = 0.75;
+/// The level, buffer-size and scaling rows' height (a label line and the slider under it).
+const TALL_ROW_H: f32 = 2.0;
+/// The gap between one section's card and the next section's header.
+const SECTION_GAP: f32 = 0.5;
+/// A section card's corner radius (the repo's 10 pt).
+const CARD_RADIUS: f32 = 10.0 / 32.0;
+/// A row's label and control are this far in from the card's edges; a separator is this far in from the
+/// card's left edge.
+const ROW_INSET: f32 = 0.5;
+/// The iOS switch: 51 × 31 pt.
+const SWITCH_W: f32 = 51.0 / 32.0;
+const SWITCH_H: f32 = 31.0 / 32.0;
+/// The iOS switch's on colour (Apple's switch green).
+const SWITCH_ON: Color32 = Color32::from_rgb(0x34, 0xC7, 0x59);
 /// The column is this far in from each side of the page; on a page under [`WIDE_PAGE`], [`NARROW_INSET`].
 const COLUMN_INSET: f32 = 2.0;
 const WIDE_PAGE: f32 = 20.0;
 const NARROW_INSET: f32 = 0.5;
-/// A header's divider: centred in this strip at the top of its row, `text` at this alpha.
-const DIVIDER_STRIP: f32 = 0.5;
-const DIVIDER_ALPHA: f32 = 0.18;
 /// The scrollbar's distance from the page's right edge, and its `text` alpha.
 const SCROLLBAR_RIGHT: f32 = 0.25;
 const SCROLLBAR_ALPHA: f32 = 0.5;
-/// A toggle's rect starts this far left of the column.
-const TOGGLE_OUT: f32 = 0.5;
 /// The latency toggle is this much shorter, for `Calibrate`, which is this wide.
 const LATENCY_SHORTER: f32 = 2.5;
 const CALIBRATE_W: f32 = 2.5;
@@ -571,25 +578,76 @@ impl SettingsTab {
         self.shown_frame = frame;
         let m = cx.m;
         let rows = self.visible_rows(&self.rows());
-        let pitch = m.u(ROW_PITCH);
         // The scale note's row takes no room while the scale is not limited.
         let limited = m.scale_limited_to().is_some();
         let shown = |(_, row): &(usize, &Row)| limited || !matches!(row.kind, Kind::ScaleLimit);
-        let slots = rows.iter().filter(|r| shown(r)).count();
+        // The layout: each shown row's rect in list coordinates (y from the list's top), each section's
+        // card, and the separators between a section's rows (their y, in list coordinates). Headers are
+        // 0.75 U, control rows 1.5 U, the level / buffer / scaling rows 2 U, and sections 0.5 U apart.
+        let inset = if page.width() < m.u(WIDE_PAGE) {
+            NARROW_INSET
+        } else {
+            COLUMN_INSET
+        };
+        let column = page.shrink2(vec2(m.u(inset), 0.0)).x_range();
+        let mut y = 0.0;
+        let mut layout: Vec<(usize, &Row, Rect)> = Vec::new();
+        let mut cards: Vec<Rect> = Vec::new();
+        let mut separators: Vec<f32> = Vec::new();
+        let mut section_top: Option<f32> = None;
+        let mut section_bottom = 0.0;
+        let mut prev_content = false;
+        for (index, row) in rows.iter() {
+            if !shown(&(*index, *row)) {
+                continue;
+            }
+            let h = match row.kind {
+                Kind::Header => m.u(HEADER_H),
+                Kind::Level | Kind::BufferSize | Kind::Scaling => m.u(TALL_ROW_H),
+                _ => m.u(ROW_H),
+            };
+            if matches!(row.kind, Kind::Header) {
+                // Close the previous section's card.
+                if let Some(top) = section_top.take() {
+                    cards.push(Rect::from_x_y_ranges(column, top..=section_bottom));
+                }
+                // A gap between sections (not before the first).
+                if !layout.is_empty() {
+                    y += m.u(SECTION_GAP);
+                }
+                prev_content = false;
+            } else {
+                if section_top.is_none() {
+                    section_top = Some(y);
+                }
+                if prev_content {
+                    separators.push(y);
+                }
+                prev_content = true;
+            }
+            layout.push((*index, *row, Rect::from_x_y_ranges(column, y..=y + h)));
+            y += h;
+            if !matches!(row.kind, Kind::Header) {
+                section_bottom = y;
+            }
+        }
+        if let Some(top) = section_top.take() {
+            cards.push(Rect::from_x_y_ranges(column, top..=section_bottom));
+        }
+        let content = y;
         if std::mem::take(&mut self.reveal_scaling) {
             // `Scaling:` back in view after the new scale, 1.5 U clear of the page's ends.
-            let at = rows
+            let at = layout
                 .iter()
-                .take_while(|(_, r)| r.label != "Scaling:")
-                .filter(|r| shown(r));
-            let y = at.count() as f32 * pitch;
+                .find(|(_, r, _)| r.label == "Scaling:")
+                .map(|(_, _, rect)| rect.top())
+                .unwrap_or(0.0);
             let margin = m.u(1.5);
             self.offset = (self.offset)
-                .min(y - margin)
-                .max(y + pitch + margin - page.height());
+                .min(at - margin)
+                .max(at + m.u(TALL_ROW_H) + margin - page.height());
         }
         // Drags, flings and the wheel move the list by the pixel; widgets that sense clicks let drags through to it.
-        let content = slots as f32 * pitch;
         let id = Id::new("settings_tab").with("scroll");
         let scrolled = crate::ui::main_menu::scroll(
             ui,
@@ -601,24 +659,31 @@ impl SettingsTab {
             &mut self.offset,
         );
         let top = page.top() - scrolled;
-        let inset = if page.width() < m.u(WIDE_PAGE) {
-            NARROW_INSET
-        } else {
-            COLUMN_INSET
-        };
-        let column = page.shrink2(vec2(m.u(inset), 0.0)).x_range();
         let outer_clip = ui.clip_rect();
         ui.set_clip_rect(outer_clip.intersect(page));
-        let mut y = top - pitch;
-        for (index, row) in rows.iter() {
-            if !shown(&(*index, *row)) {
-                continue;
+        // The cards and separators first, so the rows draw on top of them.
+        let colors = &cx.theme.colors;
+        for card in &cards {
+            let card = card.translate(vec2(0.0, top));
+            if ui.is_rect_visible(card) {
+                crate::ui::glass::paint_glass(ui.painter(), card, m.u(CARD_RADIUS), colors);
             }
-            y += pitch;
-            let slot = Rect::from_x_y_ranges(column, y..=y + pitch);
-            // The toggle's rect reaches out of the column: the page is what is visible.
-            if ui.is_rect_visible(slot.expand2(vec2(m.u(TOGGLE_OUT), 0.0))) {
-                self.row(ui, cx, *index, row, slot, settings);
+        }
+        for sep in &separators {
+            let y = m.floor_px(top + *sep);
+            let line = Rect::from_x_y_ranges(
+                column.min + m.u(ROW_INSET)..=column.max,
+                y..=y + 1.0 / m.ppp(),
+            );
+            if ui.is_rect_visible(line) {
+                ui.painter()
+                    .rect_filled(line, 0.0, colors.separator().to_color32());
+            }
+        }
+        for (index, row, rect) in &layout {
+            let rect = rect.translate(vec2(0.0, top));
+            if ui.is_rect_visible(rect) {
+                self.row(ui, cx, *index, row, rect, settings);
             }
         }
         if content > page.height() {
@@ -642,22 +707,20 @@ impl SettingsTab {
         self.popup(ui, cx, settings);
     }
 
-    /// Draws row `index` in its `slot` of the list (a pitch tall) and applies its edit.
+    /// Draws row `index` in its `rect` (from [`Self::show`]'s layout: a header, a control row or a tall
+    /// row, the card's width) and applies its edit. The label and control live in the row inset by
+    /// [`ROW_INSET`] from the card's edges; a header's label and chevron sit on the card's edges.
     fn row(
         &mut self,
         ui: &mut Ui,
         cx: &UiCtx,
         index: usize,
         row: &Row,
-        slot: Rect,
+        r: Rect,
         s: &mut Settings,
     ) {
         let (m, colors) = (cx.m, &cx.theme.colors);
-        // Headers and the metronome row take the whole slot; the other rows are a control row, centred in it.
-        let r = match row.kind {
-            Kind::Header | Kind::Level | Kind::Scaling | Kind::BufferSize => slot,
-            _ => Rect::from_center_size(slot.center(), vec2(slot.width(), m.u(ROW_H))),
-        };
+        let content = r.shrink2(vec2(m.u(ROW_INSET), 0.0));
         let text = colors.text.to_color32();
         let id = row_id(index);
         let mut ui = ui.new_child(UiBuilder::new().max_rect(r));
@@ -665,12 +728,12 @@ impl SettingsTab {
             ui.multiply_opacity(DISABLED_ALPHA);
         }
         let ui = &mut ui;
-        // A control `w` × `h` U at the row's right end, and the label's room left of it.
+        // A control `w` × `h` U at the content's right end, and the label's room left of it.
         let right = |w: f32, h: f32| {
             let size = vec2(m.u(w), m.u(h));
-            Rect::from_min_size(r.right_center() - vec2(size.x, size.y / 2.0), size)
+            Rect::from_min_size(content.right_center() - vec2(size.x, size.y / 2.0), size)
         };
-        let before = |control: Rect| r.with_max_x(control.left() - m.u(MARGIN));
+        let before = |control: Rect| content.with_max_x(control.left() - m.u(MARGIN));
         // The level's percent: plain text, which has the room it needs.
         let plain = |ui: &Ui, room: Rect, string: &str, font, align: Align2| {
             ui.painter().text(
@@ -706,15 +769,9 @@ impl SettingsTab {
             light_button_as(ui, id, rect, label, enabled)
         };
         // At most half the row, so that the label keeps room at large scales.
-        let button_rect = right(BUTTON_W.min(r.width() / 2.0 / m.u(1.0)), BUTTON_H);
+        let button_rect = right(BUTTON_W.min(content.width() / 2.0 / m.u(1.0)), BUTTON_H);
         match row.kind {
             Kind::Header => {
-                if index > 0 {
-                    let y = m.floor_px(r.top() + m.u(DIVIDER_STRIP / 2.0));
-                    let line = Rect::from_x_y_ranges(r.x_range(), y..=y + 1.0 / m.ppp());
-                    ui.painter()
-                        .rect_filled(line, 0.0, text.gamma_multiply(DIVIDER_ALPHA));
-                }
                 let response = ui.interact(r, id, Sense::click());
                 if response.clicked() {
                     if self.collapsed_sections.insert(row.label) {
@@ -729,19 +786,36 @@ impl SettingsTab {
                     IconId::ChevronDown
                 };
                 let icon_rect = r.with_min_x(r.right() - m.u(1.0));
-                draw_icon(ui.painter(), icon_rect, icon, text, 0.65, m);
-                label(ui, r, FontSize::Pt18)
+                draw_icon(
+                    ui.painter(),
+                    icon_rect,
+                    icon,
+                    colors.label_secondary().to_color32(),
+                    0.65,
+                    m,
+                );
+                // Small caps, in the secondary label colour, on the card's left edge.
+                let header = row.label.to_uppercase();
+                shrink(
+                    ui.painter(),
+                    m,
+                    r.with_max_x(icon_rect.left()),
+                    Align2::LEFT_CENTER,
+                    &header,
+                    FontSize::Pt8.points() as u8,
+                    colors.label_secondary().to_color32(),
+                );
             }
             Kind::Toggle(_) | Kind::FixedToggle(_) | Kind::Latency => {
-                // The rect starts 0.5 U left of the column and ends at its right edge; the latency one is 2.5 U
-                // shorter, for `Calibrate`, which is 2.5 U wide at the right end, only while the toggle is ON
+                // The whole row is the control; the latency one ends 2.5 U short of the content's right
+                // edge, for `Calibrate`, which is 2.5 U wide at the right end, only while the toggle is ON
                 // (compensating; Honeydew change, #129).
                 let latency = matches!(row.kind, Kind::Latency);
-                let shorter = if latency { LATENCY_SHORTER } else { 0.0 };
-                let rect = Rect::from_x_y_ranges(
-                    r.left() - m.u(TOGGLE_OUT)..=r.right() - m.u(shorter),
-                    r.y_range(),
-                );
+                let rect = if latency {
+                    r.with_max_x(content.right() - m.u(LATENCY_SHORTER))
+                } else {
+                    r
+                };
                 if latency && s.latency_compensation {
                     let at = right(CALIBRATE_W, BUTTON_H);
                     let b = Button::new(id.with("calibrate"), at, "Calibrate", false, colors);
@@ -754,27 +828,38 @@ impl SettingsTab {
                     Kind::Latency => (s.latency_compensation, None),
                     _ => unreachable!("a toggle row"),
                 };
-                // Settings are not parameters: no parameter menu. The label is the pill's, plain and in `text`, and
-                // names the control for accessibility tools.
-                let c = Control {
-                    disabled: row.kind.disabled(),
-                    menu: ParamMenu::Unbound,
-                    label_font: FontSize::Pt10,
-                    ..Control::new(id, rect, row.label, text, 0.0)
+                // Settings are not parameters: no parameter menu. The label names the control for
+                // accessibility tools. The whole row flips the toggle, so a tap on the label flips it too.
+                let sense = if row.kind.disabled() {
+                    Sense::hover()
+                } else {
+                    Sense::click()
                 };
+                let mut response = crate::ui::focus::interact(ui, rect, id, sense);
                 let mut v = if on { 1.0 } else { 0.0 };
-                let pill = Pill {
-                    label_right: true,
-                    ..Pill::default()
-                };
-                // The `menuFill` bar under the pill and the label, lighter while pressed: put in its place once the
-                // toggle has told whether it is.
-                let bar = ui.painter().add(Shape::Noop);
-                let response = pill_toggle(ui, cx, &c, pill, &mut v, |_| String::new());
-                let held = response.is_pointer_button_down_on() && primary_down_live(ui, id);
-                let fill = colors.menu_fill.to_color32();
-                let fill = if held { pressed(fill) } else { fill };
-                ui.painter().set(bar, Shape::rect_filled(rect, 0.0, fill));
+                if response.clicked() {
+                    v = if v >= 0.5 { 0.0 } else { 1.0 };
+                    response.mark_changed();
+                }
+                let (enabled, on) = (!row.kind.disabled(), v >= 0.5);
+                response.widget_info(|| {
+                    WidgetInfo::selected(WidgetType::Checkbox, enabled, on, row.label)
+                });
+                // The label, left, shrunk into the room left of the switch; the switch at the row's
+                // right end (0.5 U in from the toggle rect's right edge).
+                let switch_rect = Rect::from_min_size(
+                    rect.right_center() - vec2(m.u(SWITCH_W + ROW_INSET), m.u(SWITCH_H) / 2.0),
+                    vec2(m.u(SWITCH_W), m.u(SWITCH_H)),
+                );
+                label(ui, before(switch_rect), FontSize::Pt10);
+                draw_switch(
+                    ui,
+                    cx,
+                    switch_rect,
+                    on,
+                    response.is_pointer_button_down_on(),
+                    id,
+                );
                 let changed = response.changed();
                 match (changed, field) {
                     (true, Some(field)) => *field(s) = v >= 0.5,
@@ -842,12 +927,13 @@ impl SettingsTab {
             }
             Kind::Scan => {
                 ui.interact(r, id, Sense::hover());
-                let (icon, rest) = r.split_left_right_at_x(r.left() + m.u(SCAN_ICON_W));
+                let (icon, rest) =
+                    content.split_left_right_at_x(content.left() + m.u(SCAN_ICON_W));
                 draw_icon(ui.painter(), icon, IconId::WirelessMidi, text, SCAN_ICON, m);
                 label(ui, rest, FontSize::Pt10);
             }
             Kind::Level => {
-                let (line, body) = r.split_top_bottom_at_y(r.top() + m.u(LEVEL_LABEL_H));
+                let (line, body) = content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
                 let (room, percent_room) =
                     line.split_left_right_at_x(line.right() - m.u(PERCENT_W));
                 label(ui, room, FontSize::Pt10);
@@ -863,7 +949,7 @@ impl SettingsTab {
                 h_slider(ui, cx, &c, &mut s.metronome_level, |_| String::new());
             }
             Kind::BufferSize => {
-                let (line, body) = r.split_top_bottom_at_y(r.top() + m.u(LEVEL_LABEL_H));
+                let (line, body) = content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
                 let (room, value_room) =
                     line.split_left_right_at_x(line.right() - m.u(PERCENT_W + 2.5));
                 label(ui, room, FontSize::Pt10);
@@ -955,7 +1041,7 @@ impl SettingsTab {
                 let (lo, hi) = (*UI_SCALE_RANGE.start() as f32, *UI_SCALE_RANGE.end() as f32);
                 let stored = (s.ui_scale as f32 - lo) / (hi - lo);
                 let mut v = self.scaling.unwrap_or(stored);
-                let (line, body) = r.split_top_bottom_at_y(r.top() + m.u(LEVEL_LABEL_H));
+                let (line, body) = content.split_top_bottom_at_y(content.top() + m.u(LEVEL_LABEL_H));
                 let reset = (crate::metrics::DEFAULT_UI_SCALE as f32 - lo) / (hi - lo);
                 let c = Control {
                     bipolar: false,
@@ -993,11 +1079,25 @@ impl SettingsTab {
             | Kind::RestoreDemos
             | Kind::Credits
             | Kind::InstallSounds => {
-                let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));
+                // A centred-text row in the card, no fill: the whole row is the button.
                 let enabled = !row.kind.disabled();
-                if light_button(ui, rect, row.label, enabled) && enabled {
+                let sense = if enabled { Sense::click() } else { Sense::hover() };
+                let response = ui.interact(r, id, sense);
+                response.widget_info(|| {
+                    WidgetInfo::labeled(WidgetType::Button, enabled, row.label)
+                });
+                shrink(
+                    ui.painter(),
+                    m,
+                    content,
+                    Align2::CENTER_CENTER,
+                    row.label,
+                    FontSize::Pt10.points() as u8,
+                    text,
+                );
+                if response.clicked() && enabled {
                     match row.kind {
-                        Kind::Restore => self.menu = Some((Menu::Restore, rect.center())),
+                        Kind::Restore => self.menu = Some((Menu::Restore, r.center())),
                         Kind::Credits => self.credits = true,
                         Kind::InstallSounds => self.install_sounds = true,
                         _ => self.restore_demos = true,
@@ -1057,9 +1157,23 @@ impl SettingsTab {
                 }
             }
             Kind::ForgetPluginFolders => {
-                let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));
+                // A centred-text row in the card, no fill: the whole row is the button.
                 let some = !s.plugin_folders.is_empty();
-                if light_button(ui, rect, row.label, some) && some {
+                let sense = if some { Sense::click() } else { Sense::hover() };
+                let response = ui.interact(r, id, sense);
+                response.widget_info(|| {
+                    WidgetInfo::labeled(WidgetType::Button, some, row.label)
+                });
+                shrink(
+                    ui.painter(),
+                    m,
+                    content,
+                    Align2::CENTER_CENTER,
+                    row.label,
+                    FontSize::Pt10.points() as u8,
+                    text,
+                );
+                if response.clicked() && some {
                     s.plugin_folders.clear();
                     self.plugin_action = Some(PluginAction::Forgot);
                 }
@@ -1310,6 +1424,26 @@ fn level_control(id: Id, rect: Rect, color: Color32) -> Control<'static> {
         menu: ParamMenu::Unbound,
         ..Control::new(id, rect, "", color, Settings::default().metronome_level)
     }
+}
+
+/// An iOS switch in `rect` (51 × 31 pt): a capsule track, green when on and `controlFill` grey when off,
+/// with a white thumb that slides between the ends on the house spring and swells a little while pressed.
+/// `id` is the row's, for the slide and the lift.
+fn draw_switch(ui: &Ui, cx: &UiCtx, rect: Rect, on: bool, pressed: bool, id: Id) {
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let track = if on {
+        SWITCH_ON
+    } else {
+        colors.control_fill.to_color32()
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, rect.height() / 2.0, track);
+    // The thumb: a white circle 2 pt in from the track's ends, sliding on the house spring.
+    let slide = crate::ui::anim::spring(ui.ctx(), id.with("switch"), if on { 1.0 } else { 0.0 });
+    let lift = crate::ui::anim::press_lift(ui.ctx(), id.with("switch lift"), pressed);
+    let r = (rect.height() / 2.0 - m.u(2.0 / 32.0)) * (1.0 + 0.08 * lift);
+    let x = rect.left() + rect.height() / 2.0 + slide * (rect.width() - rect.height());
+    painter.circle_filled(Pos2::new(x, rect.center().y), r, Color32::WHITE);
 }
 
 /// The popup's items. A dropdown's: one column in menu order, the current one marked, each carrying its stored value
@@ -1639,7 +1773,9 @@ mod tests {
             let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
             let mut rig = Self::new();
             (rig.ppp, rig.scale, rig.width, rig.left) = (ppp, scale, tab_u * u, 0.0);
-            rig.height = ROWS.len() as f32 * ROW_PITCH * u;
+            // Tall enough to show every row: no row is taller than 2 U, and the section gaps are
+            // smaller than the slack this leaves.
+            rig.height = ROWS.len() as f32 * TALL_ROW_H * u;
             // The first frame at a new size settles egui's layout memory; the second reads it.
             rig.frame(vec![]);
             rig.frame(vec![]);
@@ -1847,8 +1983,9 @@ mod tests {
             "{shown}"
         );
         // 6 pt: smaller than the 10 pt line of a label that fits.
-        let fits = rig.rect_of(row_id(index("Set middle C to C4")));
-        let (whole, text) = rig.label_rect(fits.y_range().into());
+        let wide = Rig::at(1.0, SCALE_200, WIDE_U);
+        let fits = wide.rect_of(row_id(index("Set middle C to C4")));
+        let (whole, text) = wide.label_rect(fits.y_range().into());
         assert_eq!(text, "Set middle C to C4");
         assert!(label.height() < whole.height(), "{label:?} {whole:?}");
     }
@@ -1894,14 +2031,14 @@ mod tests {
                     r.label
                 );
             }
-            // The headers are 18 pt (FontSize 4): the height an 18 pt galley has in this context.
+            // The headers are 8 pt small caps: the height an 8 pt galley has in this context.
             let m = Metrics::from_pixels_per_point(ppp, scale);
-            let eighteen = rig.ctx.fonts_mut(|f| {
-                f.layout_no_wrap("Hg".into(), m.font_id(FontSize::Pt18), Color32::WHITE)
+            let eight = rig.ctx.fonts_mut(|f| {
+                f.layout_no_wrap("Hg".into(), m.font_id(FontSize::Pt8), Color32::WHITE)
                     .size()
                     .y
             });
-            assert!(eighteen > ten, "ppp {ppp}: 18 pt {eighteen} vs 10 pt {ten}");
+            assert!(eight < ten, "ppp {ppp}: 8 pt {eight} vs 10 pt {ten}");
             // `User folder:` and `Original content:` (BYO) are the last sections, which show only with a content
             // folder; their rows have their own test (`texts.contains("Original content:")`).
             let last = ["User folder:", "Original content:"];
@@ -1910,9 +2047,9 @@ mod tests {
                 .filter(|r| matches!(r.kind, Kind::Header) && !last.contains(&r.label))
             {
                 assert_eq!(
-                    height(r.label),
-                    eighteen,
-                    "ppp {ppp}: `{}` not at 18 pt",
+                    height(&r.label.to_uppercase()),
+                    eight,
+                    "ppp {ppp}: `{}` not at 8 pt",
                     r.label
                 );
             }
@@ -1927,6 +2064,19 @@ mod tests {
                 Kind::Toggle(_) | Kind::FixedToggle(_) | Kind::Latency
             )
         })
+    }
+
+    /// The iOS switch's rect for row `label`: 51 × 31 pt, its right edge 0.5 U in from the row's right
+    /// edge, vertically centred.
+    fn switch_rect(rig: &Rig, label: &str, u: f32) -> Rect {
+        let control = rig.rect_of(row_id(index(label)));
+        Rect::from_min_size(
+            pos2(
+                control.right() - (SWITCH_W + ROW_INSET) * u,
+                control.center().y - SWITCH_H * u / 2.0,
+            ),
+            vec2(SWITCH_W * u, SWITCH_H * u),
+        )
     }
 
     /// The height of the galley painted for `text` in the last frame, and that of "Hg" at 10 pt in this context.
@@ -1964,27 +2114,30 @@ mod tests {
     ];
 
     #[test]
-    fn rows_are_2_u_apart_in_a_column_2_u_in_from_the_page_and_control_rows_are_1_5_u() {
-        // The row pitch is 2 U and every control row 1.5 U tall; the content column is the page's left + 2 U, W - 4 U
-        // wide.
+    fn rows_are_grouped_in_cards_with_1_5_u_control_rows_and_0_75_u_headers() {
+        // Control rows are 1.5 U tall, headers 0.75 U, the level / buffer / scaling rows 2 U, and
+        // sections 0.5 U apart; the cards span the column (the page's left + 2 U, W - 4 U wide).
         for (ppp, scale) in CONFIGS {
             let rig = Rig::at(ppp, scale, WIDE_U);
             let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
             let at = format!("ppp {ppp} scale {scale}");
             let column = (rig.left + 2.0 * u, rig.width - 2.0 * u);
             let centre = |label: &str| rig.rect_of(row_id(index(label))).center().y;
-            // Three rows in a section, then a dropdown and the next header's toggle: one pitch each.
+            // In the `Audio:` section: the toggle, the buffer row, the next toggle and the dropdown.
+            // "Multi core processing" is the first content row (the header is 0.75 U); the buffer row
+            // is 2 U, so the next toggle is 3.5 U on and the dropdown 5 U on.
             let first = centre("Multi core processing");
             assert!(
-                (centre("Audio buffer size") - first - 2.5 * u).abs() < 0.01,
+                (centre("Enable background audio (iOS Only)") - first - 3.5 * u).abs() < 0.01,
                 "{at}"
             );
             assert!(
-                (centre("Enable background audio (iOS Only)") - first - 4.0 * u).abs() < 0.01,
+                (centre("Sound mode:") - first - 5.0 * u).abs() < 0.01,
                 "{at}"
             );
+            // The buffer row's slider is the bottom 1 U of its 2 U row: its centre is 2.25 U on.
             assert!(
-                (centre("Sound mode:") - first - 6.0 * u).abs() < 0.01,
+                (centre("Audio buffer size") - first - 2.25 * u).abs() < 0.01,
                 "{at}"
             );
             for label in ["Multi core processing", "Sound mode:", "Input device:"] {
@@ -1995,9 +2148,13 @@ mod tests {
                     "{at}: `{label}` {control:?}"
                 );
             }
-            // The wide buttons end at the column's right edge; the section headers start at its left.
+            // The wide buttons end 0.5 U short of the column's right edge (the row inset); the section
+            // headers start at its left.
             let button = rig.rect_of(row_id(index("Input device:")));
-            assert!((button.right() - column.1).abs() < 0.01, "{at}: {button:?}");
+            assert!(
+                (button.right() - (column.1 - 0.5 * u)).abs() < 0.01,
+                "{at}: {button:?}"
+            );
             let header = (rig.text_rects().into_iter())
                 .find(|(_, t)| t == "MIDI:")
                 .expect("a header")
@@ -2010,34 +2167,36 @@ mod tests {
     }
 
     #[test]
-    fn a_toggle_is_a_menu_fill_bar_half_a_u_left_of_the_column_with_the_pill_and_the_label_in_it() {
-        // Each toggle rect starts 0.5 U left of the column and ends at the column's right edge; the pill is centred at
-        // x + 0.75 U (page left + 2.25 U); the label runs from x + 1.7 U to the right edge − 0.2 U, FontSize 2,
-        // left-aligned, vertically centred, in `text`. The latency toggle is 2.5 U shorter.
+    fn a_toggle_is_an_ios_switch_at_the_rows_right_end_with_the_label_left_of_it() {
+        // Each toggle row is the control (1.5 U tall, the card's width); the switch is 51 × 31 pt at its
+        // right end, 0.5 U in, green while on and `controlFill` while off, with a white thumb; the label
+        // runs from 0.5 U in, 10 pt, in `text`, shrunk into the room left of the switch. The latency
+        // toggle ends 2.5 U short of the content's right edge, for `Calibrate`.
         let colors = theme_by_id(0).colors;
-        let (menu_fill, text, control_fill) = (
-            colors.menu_fill.to_color32(),
+        let (text, control_fill) = (
             colors.text.to_color32(),
             colors.control_fill.to_color32(),
         );
         for (ppp, scale) in CONFIGS {
             let rig = Rig::at(ppp, scale, WIDE_U);
             let m = Metrics::from_pixels_per_point(ppp, scale);
-            let (u, t) = (m.u(1.0), m.t());
+            let u = m.u(1.0);
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
             assert_eq!(toggles().count(), 20);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));
-                let shorter = if matches!(r.kind, Kind::Latency) {
-                    2.5 * u
+                let latency = matches!(r.kind, Kind::Latency);
+                // The rect: 1.5 U tall, the card's width; the latency one ends 2.5 U short of the
+                // content's right edge (0.5 U in from the card's right edge).
+                let right = if latency {
+                    column_right - 3.0 * u
                 } else {
-                    0.0
+                    column_right
                 };
-                // The rect: 1.5 U tall, from 0.5 U left of the column (page left + 1.5 U) to its right edge.
                 let want = Rect::from_x_y_ranges(
-                    rig.left + 1.5 * u..=column_right - shorter,
+                    rig.left + 2.0 * u..=right,
                     control.y_range(),
                 );
                 assert!(
@@ -2049,8 +2208,15 @@ mod tests {
                     "{at}: {control:?}"
                 );
                 assert!((control.height() - 1.5 * u).abs() < 0.01, "{at}");
-                // It is painted whole as a `menuFill` bar (not pressed).
-                // (A disabled row is drawn at the disabled alpha, bar, pill and label alike.)
+                // The switch: 51 × 31 pt, its right edge 0.5 U in from the row's right edge.
+                let switch_rect = switch_rect(&rig, r.label, u);
+                let on = match r.kind {
+                    Kind::Toggle(field) => *field(&mut Settings::default()),
+                    Kind::FixedToggle(on) => on,
+                    Kind::Latency => Settings::default().latency_compensation,
+                    _ => unreachable!("a toggle row"),
+                };
+                // (A disabled row is drawn at the disabled alpha, switch and label alike.)
                 let dim = |c: Color32| {
                     if r.kind.disabled() {
                         c.gamma_multiply(DISABLED_ALPHA)
@@ -2058,115 +2224,111 @@ mod tests {
                         c
                     }
                 };
-                assert!(
-                    fills.contains(&(control, dim(menu_fill))),
-                    "{at}: no bar {control:?}"
-                );
-                // The pill: 10 t by 18 t, centred at the page's left + 2.25 U.
-                let pill = Rect::from_center_size(
-                    pos2(rig.left + 2.25 * u, control.center().y),
-                    vec2(10.0 * t, 18.0 * t),
-                );
+                let track = if on { SWITCH_ON } else { control_fill };
                 let near = |a: &Rect| {
-                    (a.min - pill.min).abs().max_elem() < 0.01
-                        && (a.max - pill.max).abs().max_elem() < 0.01
+                    (a.min - switch_rect.min).abs().max_elem() < 0.01
+                        && (a.max - switch_rect.max).abs().max_elem() < 0.01
                 };
-                // The pill's fill: `controlFill` while off, the channel (`text` here) while on.
                 assert!(
-                    fills
-                        .iter()
-                        .any(|(a, c)| { (*c == dim(control_fill) || *c == dim(text)) && near(a) }),
-                    "{at}: no pill {pill:?}"
+                    fills.iter().any(|(a, c)| *c == dim(track) && near(a)),
+                    "{at}: no switch track {switch_rect:?}"
                 );
-                // The label: from x + 1.7 U (within 0.1 U), whole, 10 pt, in `text`, ending 0.2 U short of the right.
+                // The label: from 0.5 U in, 10 pt, in `text`, ending short of the switch.
                 let (label, shown) = rig.label_rect(control.y_range().into());
-                assert_eq!(shown, r.label, "{at}");
-                let start = control.left() + 1.7 * u;
+                let start = control.left() + 0.5 * u;
                 assert!(
                     (label.left() - start).abs() <= 0.1 * u,
                     "{at}: label at {} for {start}",
                     label.left()
                 );
-                // (The latency label is the one that overflows with the test font, which is wider than the app's.)
-                if !matches!(r.kind, Kind::Latency) {
-                    assert!(
-                        label.right() <= control.right() - 0.2 * u,
-                        "{at}: {label:?}"
-                    );
+                assert!(
+                    label.right() <= switch_rect.left(),
+                    "{at}: {label:?} runs under the switch"
+                );
+                // (The latency label is the one that shrinks with the test font, which is wider than
+                // the app's: the whole-text, height and ink checks below are for the others.)
+                if !latency {
+                    assert_eq!(shown, r.label, "{at}");
+                    let (height, ten) = heights(&rig, &m, r.label);
+                    assert!((height - ten).abs() < 0.01, "{at}: {height} vs 10 pt {ten}");
+                    let ink = rig.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(g) if g.galley.text() == r.label => {
+                            Some(g.galley.job.sections[0].format.color)
+                        }
+                        _ => None,
+                    });
+                    assert_eq!(ink, Some(text), "{at}");
                 }
-                let (height, ten) = heights(&rig, &m, r.label);
-                assert!((height - ten).abs() < 0.01, "{at}: {height} vs 10 pt {ten}");
-                let ink = rig.shapes.iter().find_map(|s| match &s.shape {
-                    egui::Shape::Text(g) if g.galley.text() == r.label => {
-                        Some(g.galley.job.sections[0].format.color)
-                    }
-                    _ => None,
-                });
-                assert_eq!(ink, Some(text), "{at}");
-            }
         }
     }
 
     #[test]
-    fn on_a_narrow_page_a_toggle_label_overflows_plain_with_its_pill_gap_kept() {
-        // The label is "drawn plain (no ellipsis; long text overflows)": not shrunk, and still 1.7 U from the rect's
-        // left, 0.95 U - 5 t (the pill's right half) from the pill.
+    fn on_a_narrow_page_a_toggle_label_shrinks_into_the_room_left_of_the_switch() {
+        // The label is shrink-drawn into the room left of the switch: it never runs under the switch,
+        // and a long one shrinks (down to 6 pt, then a middle ellipsis) instead of overflowing plain.
         for (ppp, scale) in [(1.0, SCALE_200), (2.0, SCALE_200)] {
             let rig = Rig::at(ppp, scale, NARROW_U);
             let m = Metrics::from_pixels_per_point(ppp, scale);
-            let (u, t) = (m.u(1.0), m.t());
-            let mut overflowed = 0;
+            let u = m.u(1.0);
+            let ten = rig.ctx.fonts_mut(|f| {
+                f.layout_no_wrap("Hg".into(), m.font_id(FontSize::Pt10), Color32::WHITE)
+                    .size()
+                    .y
+            });
+            let mut shrunk = 0;
             for r in toggles() {
                 let at = format!("ppp {ppp}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));
+                let switch_rect = Rect::from_min_size(
+                    pos2(
+                        control.right() - (SWITCH_W + ROW_INSET) * u,
+                        control.center().y - SWITCH_H * u / 2.0,
+                    ),
+                    vec2(SWITCH_W * u, SWITCH_H * u),
+                );
                 let (label, shown) = rig.label_rect(control.y_range().into());
-                assert_eq!(shown, r.label, "{at}: whole, no ellipsis");
-                let (height, ten) = heights(&rig, &m, r.label);
                 assert!(
-                    (height - ten).abs() < 0.01,
-                    "{at}: not shrunk ({height} vs {ten})"
+                    label.right() <= switch_rect.left(),
+                    "{at}: {label:?} runs under the switch"
                 );
-                let pill_right = control.left() + 0.75 * u + 5.0 * t;
-                assert!(
-                    (label.left() - pill_right - (0.95 * u - 5.0 * t)).abs() <= 0.1 * u,
-                    "{at}: gap {}",
-                    label.left() - pill_right
-                );
-                overflowed += usize::from(label.right() > control.right());
+                if shown == r.label {
+                    assert!(
+                        (label.height() - ten).abs() < 0.01,
+                        "{at}: not 10 pt ({})",
+                        label.height()
+                    );
+                } else {
+                    shrunk += 1;
+                    assert!(label.height() <= ten, "{at}: shrunk taller than 10 pt");
+                }
             }
             assert!(
-                overflowed > 0,
-                "ppp {ppp}: the page is narrow enough for some label to overflow"
+                shrunk > 0,
+                "ppp {ppp}: the page is narrow enough for some label to shrink"
             );
         }
     }
 
     #[test]
-    fn a_pressed_toggle_bar_is_brighter_and_the_whole_rect_is_the_control() {
-        // "Each toggle paints its whole 1.5 U rect as a `menuFill` bar, x 1.15 brighter while pressed"; the rect is the
-        // control, so the label flips it too (and a tap beside the rect does not).
-        let menu_fill = theme_by_id(0).colors.menu_fill.to_color32();
+    fn the_whole_toggle_row_is_the_control() {
+        // The row is the control, so the label flips it too (and a tap beside the row does not); a
+        // press alone does not flip it before the release.
         let mut rig = Rig::new();
         let control = rig.rect_of(row_id(index("Set middle C to C4")));
         let on_label = pos2(control.left() + 9.0 * 32.0, control.center().y);
-        assert!(fills(&rig).contains(&(control, menu_fill)));
         rig.frame(vec![Event::PointerMoved(on_label)]);
         rig.button(on_label, true);
-        assert!(fills(&rig).contains(&(control, pressed(menu_fill))), "held");
         assert!(
             !rig.settings.middle_c_is_c4,
             "not flipped before the release"
         );
         rig.button(on_label, false);
         assert!(rig.settings.middle_c_is_c4, "the label flips it");
-        assert!(fills(&rig).contains(&(control, menu_fill)), "released");
-        // The pill and the bar's own left end flip it too; half a U left of the rect does not.
-        rig.click(pos2(control.left() + 0.75 * 32.0, control.center().y));
+        // The switch itself flips it too; half a U left of the row does not.
+        rig.click(pos2(control.right() - 32.0, control.center().y));
         assert!(!rig.settings.middle_c_is_c4);
-        rig.click(pos2(control.left() + 2.0, control.center().y));
-        assert!(rig.settings.middle_c_is_c4);
-        rig.click(pos2(control.left() - 0.25 * 32.0, control.center().y));
-        assert!(rig.settings.middle_c_is_c4, "outside the rect");
+        rig.click(pos2(control.left() - 0.5 * 32.0, control.center().y));
+        assert!(!rig.settings.middle_c_is_c4, "outside the row");
     }
 
     #[test]
@@ -2185,28 +2347,28 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_dots_are_background_when_on_and_dimmed_text_when_off_4_t_from_the_middle() {
-        // A settings toggle's channel is `text`, so its pill is near-white when on and the dot takes
-        // `background` to stay visible; the off-dot is dimmed `text`. Radius 2 t, 4 t above (on) or below
-        // (off) the pill's centre.
-        let colors = theme_by_id(0).colors;
-        let (on_dot, off_dot) = (
-            colors.background.to_color32(),
-            colors.text.to_color32().gamma_multiply(0.55),
-        );
+    fn the_switch_thumb_is_white_right_when_on_and_left_when_off() {
+        // The switch's thumb is a white circle, 2 pt in from the track's ends: right when on, left
+        // when off. Its radius is the track's half-height less the 2 pt margin.
         for (ppp, scale) in CONFIGS {
             let mut rig = Rig::at(ppp, scale, WIDE_U);
             let m = Metrics::from_pixels_per_point(ppp, scale);
-            let (u, t) = (m.u(1.0), m.t());
+            let u = m.u(1.0);
             assert!(Settings::default().ghost_notes && !Settings::default().middle_c_is_c4);
-            let dots = |rig: &Rig, label: &str| -> Vec<(egui::Pos2, Color32)> {
+            let thumb_r = SWITCH_H * u / 2.0 - m.u(2.0 / 32.0);
+            let thumbs = |rig: &Rig, label: &str| -> Vec<(egui::Pos2, Color32)> {
                 let control = rig.rect_of(row_id(index(label)));
+                let switch = switch_rect(rig, label, u);
+                let ends = [
+                    switch.left() + switch.height() / 2.0,
+                    switch.right() - switch.height() / 2.0,
+                ];
                 (rig.shapes.iter())
                     .filter_map(|s| match &s.shape {
                         egui::Shape::Circle(c)
-                            if (c.radius - 2.0 * t).abs() < 0.01
+                            if (c.radius - thumb_r).abs() < 0.01
                                 && control.y_range().contains(c.center.y)
-                                && (c.center.x - (rig.left + 2.25 * u)).abs() < 0.01 =>
+                                && ends.iter().any(|x| (c.center.x - x).abs() < 0.01) =>
                         {
                             Some((c.center, c.fill))
                         }
@@ -2216,62 +2378,71 @@ mod tests {
             };
             let at = format!("ppp {ppp} scale {scale}");
             for (label, on) in [("Enable ghost notes", true), ("Set middle C to C4", false)] {
-                let middle = rig.rect_of(row_id(index(label))).center().y;
-                let found = dots(&rig, label);
-                let want = [(
-                    pos2(
-                        rig.left + 2.25 * u,
-                        middle + if on { -4.0 * t } else { 4.0 * t },
-                    ),
-                    if on { on_dot } else { off_dot },
-                )];
+                let control = rig.rect_of(row_id(index(label)));
+                let switch = switch_rect(&rig, label, u);
+                let middle = control.center().y;
+                let found = thumbs(&rig, label);
+                let want = pos2(
+                    if on {
+                        switch.right() - switch.height() / 2.0
+                    } else {
+                        switch.left() + switch.height() / 2.0
+                    },
+                    middle,
+                );
                 assert_eq!(found.len(), 1, "{at}: {label}: {found:?}");
                 assert!(
-                    (found[0].0 - want[0].0).length() < 0.01 && found[0].1 == want[0].1,
+                    (found[0].0 - want).length() < 0.01 && found[0].1 == Color32::WHITE,
                     "{at}: {label}: {found:?} vs {want:?}"
                 );
             }
-            // Flipped: the dots swap.
+            // Flipped: the thumb slides to the other end.
             rig.click_row("Enable ghost notes");
-            let middle = rig.rect_of(row_id(index("Enable ghost notes"))).center().y;
-            let found = dots(&rig, "Enable ghost notes");
+            let control = rig.rect_of(row_id(index("Enable ghost notes")));
+            let switch = switch_rect(&rig, "Enable ghost notes", u);
+            let found = thumbs(&rig, "Enable ghost notes");
             assert!(
-                (found[0].0.y - (middle + 4.0 * t)).abs() < 0.01 && found[0].1 == off_dot,
+                (found[0].0.x - (switch.left() + switch.height() / 2.0)).abs() < 0.01
+                    && (found[0].0.y - control.center().y).abs() < 0.01
+                    && found[0].1 == Color32::WHITE,
                 "{at}: {found:?}"
             );
         }
     }
 
     #[test]
-    fn the_full_width_buttons_are_light_text_fills_and_the_bluetooth_row_is_plain() {
-        // `Share logs`, `Restore demo songs`, `Restore default settings` and the other full-width buttons are filled
-        // with `text`; `Scan Bluetooth MIDI Devices` is filled with `menuFill`, so it reads as plain text with an icon.
+    fn the_full_width_buttons_are_centred_text_rows_with_no_fill_and_the_bluetooth_row_is_plain() {
+        // `Share logs`, `Restore demo songs`, `Restore default settings` and the other full-width
+        // buttons are centred-text rows in a card, with no fill; `Scan Bluetooth MIDI Devices` is a
+        // plain row with an icon.
         let colors = theme_by_id(0).colors;
         let text = colors.text.to_color32();
         for (ppp, scale) in [(1.0, DEFAULT_UI_SCALE), (2.0, DEFAULT_UI_SCALE)] {
             let rig = Rig::at(ppp, scale, WIDE_U);
             let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
             let fills = fills(&rig);
-            for (label, dimmed) in [
-                ("Share logs", true),
-                ("Restore demo songs", false),
-                ("Restore default settings", false),
-            ] {
-                let button = rig.rect_of(row_id(index(label)));
+            for label in ["Share logs", "Restore demo songs", "Restore default settings"] {
+                let row = rig.rect_of(row_id(index(label)));
+                // The row is the card's width and 1.5 U tall.
                 assert!(
-                    (button.width() - (rig.width - rig.left - 4.0 * u)).abs() < 0.01
-                        && (button.height() - u).abs() < 0.01,
-                    "`{label}` {button:?}"
+                    (row.width() - (rig.width - rig.left - 4.0 * u)).abs() < 0.01
+                        && (row.height() - 1.5 * u).abs() < 0.01,
+                    "`{label}` {row:?}"
                 );
-                let fill = if dimmed {
-                    text.gamma_multiply(DISABLED_ALPHA)
-                } else {
-                    text
-                };
+                // Its label is centred in it.
+                let (text_rect, shown) = rig.label_rect(row.y_range().into());
+                assert_eq!(shown, label, "ppp {ppp}: `{label}`");
                 assert!(
-                    fills.contains(&(button, fill)),
-                    "ppp {ppp}: `{label}` is not a `text` fill: {button:?}"
+                    (text_rect.center().x - row.center().x).abs() < 0.2 * u,
+                    "ppp {ppp}: `{label}` not centred: {text_rect:?} in {row:?}"
                 );
+                // And no `text` fill is painted over the row.
+                for (r, f) in &fills {
+                    assert!(
+                        !(r.y_range().intersects(row.y_range()) && *f == text),
+                        "ppp {ppp}: a `text` fill {r:?} in `{label}`"
+                    );
+                }
             }
             // The Bluetooth row paints no light fill: its ground is the menu's own `menuFill`.
             let row = rig.rect_of(row_id(index("Scan Bluetooth MIDI Devices")));
@@ -2308,10 +2479,9 @@ mod tests {
         };
         wheel(&mut rig);
         let rect = rig.rect_of(last);
-        // The row's slot is 2 U (64) tall and centres its 1.5 U control: the last slot ends at or just above the bottom.
-        let slot_bottom = rect.center().y + 32.0;
+        // The last row is 1.5 U (48) tall: its bottom ends at or just above the page's bottom.
         assert!(
-            slot_bottom <= 540.0 + 0.01 && slot_bottom > 540.0 - 64.0,
+            rect.bottom() <= 540.0 + 0.01 && rect.bottom() > 540.0 - 48.0,
             "{rect:?}"
         );
         wheel(&mut rig);
@@ -2329,9 +2499,10 @@ mod tests {
         for _ in 0..30 {
             rig.frame(vec![]);
         }
-        // The first row is back where it rests: the header's slot above it, 2 U, and 0.25 U to its 1.5 U control.
+        // The first row is back where it rests: the header (0.75 U) above it, and its 1 U button
+        // centred in its 1.5 U row.
         let first = rig.rect_of(row_id(index("Input device:")));
-        assert_eq!(first.top(), 64.0 + 16.0, "{first:?}");
+        assert_eq!(first.top(), 32.0, "{first:?}");
     }
 
     #[test]
@@ -2431,15 +2602,21 @@ mod tests {
             "the toggle is as short with `Calibrate` hidden"
         );
         assert_eq!(calibrate.width(), 2.5 * 32.0);
-        // The rig's page is under 20 U wide: the column is 0.5 U in.
-        assert_eq!(calibrate.right(), rig.width - 0.5 * 32.0);
+        // The rig's page is under 20 U wide: the column is 0.5 U in, and the row is 0.5 U in from
+        // the card.
+        assert_eq!(calibrate.right(), rig.width - 1.0 * 32.0);
         assert_eq!(calibrate.left(), toggle.right());
         assert_eq!(calibrate.center().y, toggle.center().y);
         assert_eq!(calibrate.height(), 32.0);
-        let (text, name) = rig.label_rect(toggle.top()..=toggle.bottom());
-        assert_eq!(name, label);
-        // (The label is plain text: a long one runs on under `Calibrate`.)
-        assert!(text.left() > toggle.left() + 1.5 * 32.0, "{text:?}");
+        // The label starts 0.5 U into the row, shrunk into the room left of the switch (it no longer
+        // runs on under `Calibrate`).
+        let (text, _) = rig.label_rect(toggle.top()..=toggle.bottom());
+        assert!(
+            (text.left() - (toggle.left() + 0.5 * 32.0)).abs() < 0.2 * 32.0,
+            "{text:?}"
+        );
+        let switch = switch_rect(&rig, label, rig.ctx_u());
+        assert!(text.right() <= switch.left(), "{text:?} runs under the switch");
         assert!(rig.texts().contains(&"Calibrate".to_owned()));
         assert!(!rig.tab.calibrate);
         rig.click(calibrate.center());
