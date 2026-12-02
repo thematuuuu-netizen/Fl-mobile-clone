@@ -3,7 +3,7 @@
 
 use std::ops::RangeInclusive;
 
-use eframe::egui::{Color32, Pos2, Rect, Response, Ui, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Response, Ui, Vec2, pos2, vec2};
 
 use super::{Control, Law, drag_control, growth, hovered, primary_down_on};
 use crate::ui::UiCtx;

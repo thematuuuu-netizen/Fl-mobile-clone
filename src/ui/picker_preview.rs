@@ -333,7 +333,7 @@ impl KeyStrip {
         let ink = panel_fill.lerp_to_gamma(self.ink, HELD_MIX);
         let cx = &UiCtx { theme: &theme, m };
         let settings = &self.settings;
-        let played = keyboard::keyboard_at(ui, keys_id, piano, cx, ink, settings, input);
+        let played = keyboard::keyboard_at(ui, keys_id, piano, cx, ink, settings, input, None);
         // A separator hairline along their top: on a light theme the white keys are about the panel's colour.
         let line = rect.with_max_y(rect.top() + 1.0 / m.ppp());
         ui.painter()

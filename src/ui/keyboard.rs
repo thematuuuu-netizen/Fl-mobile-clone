@@ -16,6 +16,7 @@ const BLACK_KEY_W: f32 = 0.7;
 const BLACK_KEY_H: f32 = 0.6;
 /// A white key's notches' floor depth, as a fraction of the key's height: the black key (0.6) plus its 0.02 gap
 /// (the prototype's `nyf`).
+const NOTCH_DEPTH: f32 = 0.62;
 /// The 19-key prototype's ivory plastic: its vertical gradient's top, middle and bottom.
 const IVORY_TOP: Color32 = Color32::from_rgb(0xe4, 0xe2, 0xdd);
 const IVORY_MID: Color32 = Color32::from_rgb(0xeb, 0xe9, 0xe5);

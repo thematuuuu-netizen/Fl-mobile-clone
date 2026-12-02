@@ -860,17 +860,17 @@ impl PianoRoll {
             left..=m.round_px(left + m.u(graph_lane::TAB_W)),
             graph_tab.top()..=graph_tab.bottom(),
         );
-        let gen = ui.interact(gen_tab, id.with("generate tab"), Sense::click());
+        let generate = ui.interact(gen_tab, id.with("generate tab"), Sense::click());
         crate::ui::tooltip::tip(ui, gen_tab, "Generate", None);
         graph_lane::paint_tab(
             &ui.painter_at(rect.with_min_y(ruler.bottom())),
             gen_tab,
             IconId::Randomize,
             ink,
-            gen.hovered(),
+            generate.hovered(),
             cx,
         );
-        if gen.clicked() {
+        if generate.clicked() {
             self.open_generate(ui.ctx());
         }
         if !matches!(self.menu, Some(Menu::Humanize(_) | Menu::Generate(_))) {

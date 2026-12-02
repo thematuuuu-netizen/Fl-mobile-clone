@@ -760,3 +760,27 @@ and do not reintroduce any rim. Open product questions carried
 over: the default panel height (5.0 U shows only a sliver of keys),
 the key-width knob mapping, and whether GENERATE should also show
 outside the piano roll.
+
+### Fix: Android run #6 build failure (2026-12-02, this commit)
+
+Run #6 (commit `df877b1a`) failed at "Build base debug APK" with
+exit code 101: the piece-1d code did not compile — 18 errors, all
+in this piece's new/changed code, fixed here with no behaviour
+change:
+- `src/ui/piano_roll/mod.rs`: the GENERATE tab's response was named
+`gen`, a reserved keyword in the Rust 2024 edition — renamed to
+`generate` (3 uses).
+- `src/ui/buttons.rs`, `src/ui/widgets/slider.rs`: the fader/gradient
+code used `pos2` (and `Vec2` in the fader signature) without
+importing them — imports added; `slider.rs` also imports `self` so
+its `egui::Mesh` resolves (the sibling `buttons.rs`/`keyboard.rs`
+pattern).
+- `src/ui/keyboard.rs`: the notch constant's doc comment was there
+but its definition was dropped — `NOTCH_DEPTH = 0.62` restored
+(the black key 0.6 plus its 0.02 gap, the prototype's
+`nyf = (BH + KH*0.02)/KH`).
+- `src/ui/picker_preview.rs`: the picker's `keyboard_at` call passed
+7 arguments; the new 8th is `bezel: Option<Rect>` — passed `None`
+(the picker has no bezel; the panel passes its key area).
+The pre-existing CI fmt failure and the Windows
+`parallel_racks…` test failure are untouched.
