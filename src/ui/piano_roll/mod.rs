@@ -851,8 +851,7 @@ impl PianoRoll {
         let tab_x = (rect.left() + m.u(KEYS_W), &mut self.graph_tab_shift);
         let below = (rect, ruler.bottom());
         let ink = color.to_color32();
-        let graph_tab =
-            (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
+        let graph_tab = (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
         // GENERATE, its own tab like the graph lane's, immediately right of it: the same size and style (a
         // black tab, the Randomize icon), a tap opening the Generate panel. It shows with the graph tab, in the
         // piano-roll view only.

@@ -550,12 +550,7 @@ fn paint(
                 vec2(-1.5 * sp, -1.5 * sp),
                 Color32::from_rgba_unmultiplied(60, 52, 40, 48),
             );
-            fill_path(
-                painter,
-                &path,
-                vec2(2.0 * sp, 2.0 * sp),
-                Color32::from_white_alpha(122),
-            );
+            fill_path(painter, &path, vec2(2.0 * sp, 2.0 * sp), Color32::from_white_alpha(122));
             // The ivory base, so the key reads matte ivory even where the gradient is not drawn.
             fill(r.body, IVORY_MID);
             // The vertical gradient (top → mid → bottom) and the horizontal sheen, as meshes over the base.

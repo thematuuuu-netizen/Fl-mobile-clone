@@ -480,14 +480,7 @@ impl GraphLane {
         } else {
             IconId::GraphLane
         };
-        paint_tab(
-            &ui.painter_at(area),
-            tab,
-            icon,
-            ink,
-            response.hovered(),
-            cx,
-        );
+        paint_tab(&ui.painter_at(area), tab, icon, ink, response.hovered(), cx);
         tab
     }
 }

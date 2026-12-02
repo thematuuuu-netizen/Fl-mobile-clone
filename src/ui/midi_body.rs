@@ -230,19 +230,13 @@ pub fn key_rect(panel: Rect, body: MidiBody) -> Rect {
 /// ([`Geom::fader_travel`]).
 pub fn fader_travel_y(panel: Rect, body: MidiBody) -> (f32, f32) {
     let g = geom(body);
-    (
-        at(panel, 0.0, g.fader_travel[0]).y,
-        at(panel, 0.0, g.fader_travel[1]).y,
-    )
+    (at(panel, 0.0, g.fader_travel[0]).y, at(panel, 0.0, g.fader_travel[1]).y)
 }
 
 /// The fader cap's size in the `panel`, in points ([`Geom::fader_cap`]).
 pub fn fader_cap_size(panel: Rect, body: MidiBody) -> Vec2 {
     let g = geom(body);
-    vec2(
-        g.fader_cap[0] * panel.width(),
-        g.fader_cap[1] * chassis_height(panel.width()),
-    )
+    vec2(g.fader_cap[0] * panel.width(), g.fader_cap[1] * chassis_height(panel.width()))
 }
 
 /// The keyboard window in the `panel`: the keys, pads and sample row live here, and only here.

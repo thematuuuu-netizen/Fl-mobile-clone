@@ -733,8 +733,13 @@ are `pub(crate)` for the roll).
 `use` line in `midi_body.rs`, the `grab` signature in
 `main_screen.rs`). This piece's new code is fmt-clean by hand (no
 rustfmt on the VM; lines ≤ 100 cols, braces balanced, diff checked
-against HEAD). If the new run is red on fmt, it is the pre-existing
-failure unless the log names one of this piece's files. This piece
+against HEAD) — a first push (`4829f5ce`) failed `fmt --check`, and
+a fix-up commit followed the same day collapsing the handful of
+multi-line calls that fit on one line (they were this piece's
+violations; the log itself is not readable here — job logs need
+admin rights). If the run is STILL red on fmt, it is the
+pre-existing failure (the long lines above, and any others the log
+names outside this piece's files). This piece
 rewrites the keyboard, fader and tab tests, so if the test job is
 red, check whether the failure is one of this piece's tests or the
 pre-existing unknown one from `390f3e11` — do not fix the

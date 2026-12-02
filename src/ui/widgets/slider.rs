@@ -138,10 +138,7 @@ pub fn v_fader(
         580.0,
         34.0,
     );
-    let size = vec2(
-        cap_size.x * sc * (1.0 + 0.4 * stretch),
-        cap_size.y * sc * (1.0 - stretch),
-    );
+    let size = vec2(cap_size.x * sc * (1.0 + 0.4 * stretch), cap_size.y * sc * (1.0 - stretch));
     let cap = Rect::from_center_size(pos2(body.center().x, centre_y), size);
     // The cap's corner radius, and the cap's top/bottom at `x`: the corner arc inside the radius, the edge
     // outside it. The gradient and the ridges follow the rounded boundary, so no square corner sticks out.
@@ -171,10 +168,7 @@ pub fn v_fader(
     // The gunmetal cap: the prototype's seven-stop horizontal gradient (or the theme's two stops disabled),
     // as a mesh whose strips follow the rounded boundary.
     let stops: &[(f32, Color32)] = if c.disabled {
-        &[
-            (0.0, colors.control_fill.to_color32()),
-            (1.0, colors.menu_fill.to_color32()),
-        ]
+        &[(0.0, colors.control_fill.to_color32()), (1.0, colors.menu_fill.to_color32())]
     } else {
         &[
             (0.0, Color32::from_rgb(0x33, 0x36, 0x3c)),
@@ -256,12 +250,7 @@ pub fn v_fader(
         cap.top() + 5.0 / 72.0 * cap.height()
             ..=cap.top() + 17.0 / 72.0 * cap.height(),
     );
-    buttons::gradient(
-        painter,
-        hi,
-        Color32::from_white_alpha(128),
-        Color32::from_white_alpha(13),
-    );
+    buttons::gradient(painter, hi, Color32::from_white_alpha(128), Color32::from_white_alpha(13));
     // The centre line: a vertical white (red for MOD) bar, 5 px wide, inset 9 px top and bottom, with a 1 px
     // dark outline.
     let lw = 5.0 / 58.0 * cap.width();

@@ -57,15 +57,7 @@ pub fn wheels(
             disabled: !enabled,
             ..Control::new(Id::new(("wheel", name)), rect, "", channel, default)
         };
-        let response = v_fader(
-            ui,
-            cx,
-            &control,
-            &mut v,
-            travel.clone(),
-            cap,
-            param == MOD,
-        );
+        let response = v_fader(ui, cx, &control, &mut v, travel.clone(), cap, param == MOD);
         if enabled && response.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed())
         {
             out.pressed = Some(param);
@@ -122,16 +114,7 @@ mod tests {
         let mut out = Wheels::default();
         let rects = rects();
         let shapes = rig.frame(events, &mut |ui, cx| {
-            out = wheels(
-                ui,
-                cx,
-                rects,
-                Color32::RED,
-                *values,
-                true,
-                travel(rects[0]),
-                cap_size(),
-            );
+            out = wheels(ui, cx, rects, Color32::RED, *values, true, travel(rects[0]), cap_size());
         });
         for &(param, v) in &out.moves {
             values[usize::from(param == PITCH)] = v;
@@ -155,16 +138,7 @@ mod tests {
         let mut rig = Offscreen::new();
         let rects = rects();
         let shapes = rig.frame(vec![], &mut |ui, cx| {
-            wheels(
-                ui,
-                cx,
-                rects,
-                Color32::RED,
-                [0.0, 0.5],
-                true,
-                travel(rects[0]),
-                cap_size(),
-            );
+            wheels(ui, cx, rects, Color32::RED, [0.0, 0.5], true, travel(rects[0]), cap_size());
         });
         let texts = Offscreen::texts(&shapes);
         assert!(
@@ -257,16 +231,7 @@ mod tests {
         let mut rig = Offscreen::new();
         let rects = rects();
         let shapes = rig.frame(vec![], &mut |ui, cx| {
-            wheels(
-                ui,
-                cx,
-                rects,
-                Color32::RED,
-                [0.0, 0.5],
-                true,
-                travel(rects[0]),
-                cap_size(),
-            );
+            wheels(ui, cx, rects, Color32::RED, [0.0, 0.5], true, travel(rects[0]), cap_size());
         });
         assert!(
             !shapes.iter().any(|s| matches!(s.shape, Shape::Circle(_))),
@@ -285,10 +250,7 @@ mod tests {
             (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01
         };
         let cap = |cx: f32, cy: f32| Rect::from_center_size(pos2(cx, cy), cap_size());
-        let expected = [
-            cap(32.0, cap_y(rects[0], 0.0)),
-            cap(96.0, cap_y(rects[1], 0.5)),
-        ];
+        let expected = [cap(32.0, cap_y(rects[0], 0.0)), cap(96.0, cap_y(rects[1], 0.5))];
         let caps: Vec<Rect> = meshes
             .into_iter()
             .filter(|r| expected.iter().any(|e| near(*r, *e)))
