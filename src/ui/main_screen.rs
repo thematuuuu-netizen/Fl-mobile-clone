@@ -365,7 +365,6 @@ pub struct Regions {
 impl Regions {
     /// The regions of `screen` with the keyboard panel at its default height, [`PANEL_H`] U, under a one-row bar.
     pub fn new(screen: Rect, m: &Metrics) -> Self {
-        let c = panel_resize::collapsed(m);
         Self::sized(screen, panel_target(PANEL_H, screen, m), m)
     }
 
@@ -2130,16 +2129,16 @@ fn paint_bar_button(
         );
         center += sink;
         content = content.translate(sink);
-        if lift > 0.0 {
-            if let Some(p) = response.interact_pointer_pos() {
-                let mut lean = (p - center) * (0.5 * crate::ui::glass::BUTTON_PULL * lift);
-                let max = r * 0.25;
-                if lean.length() > max {
-                    lean *= max / lean.length();
-                }
-                center += lean;
-                content = content.translate(lean);
+        if lift > 0.0
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let mut lean = (p - center) * (0.5 * crate::ui::glass::BUTTON_PULL * lift);
+            let max = r * 0.25;
+            if lean.length() > max {
+                lean *= max / lean.length();
             }
+            center += lean;
+            content = content.translate(lean);
         }
         crate::ui::glass::paint_transport_disc(ui.painter(), center, r, c, lift);
         // A latched toggle's LED under its glass: a halo and a dot in its ink, below the icon inside the disc.
@@ -2929,7 +2928,10 @@ mod tests {
             assert!(!actions.rewind && actions.nav.is_none());
             armed.set(screen.armed);
         };
-        let rec = transport_slot(bar, 0.0, &crate::ui::offscreen::metrics());
+        // The REC disc, laid out exactly as `transport` lays it out: the panel spans the bar to the
+        // keyboard's bottom, and the discs are the body's holes (REC is the third, index 2).
+        let panel = Rect::from_min_max(bar.min, regions.keyboard.max);
+        let rec = midi_body::disc_rects(panel, MidiBody::from_id(settings.midi_body))[2];
         f(&mut Offscreen::new(), &mut paint, rec, &armed);
     }
 

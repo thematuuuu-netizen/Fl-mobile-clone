@@ -58,11 +58,10 @@ fn set_glow_available(ctx: &egui::Context, available: bool) {
 /// and this is never called (the call site is `#[cfg(not(target_os = "ios"))]`).
 #[cfg(not(target_os = "ios"))]
 pub fn init(ctx: &egui::Context, gl: Option<&eframe::glow::Context>) {
-    use eframe::glow::HasContext as _;
-
     let ready = match gl {
         Some(gl) => {
-            let mut state = gpu_state().lock();
+            let state = gpu_state();
+            let mut state = state.lock();
             // SAFETY: the GL context is current on this thread (eframe created it for this window).
             unsafe { state.init(gl) }
         }
@@ -113,7 +112,9 @@ impl GpuGlass {
                 Some(program) => program,
                 None => return false,
             };
-            let texture = gl.create_texture().ok()?;
+            let Some(texture) = gl.create_texture().ok() else {
+                return false;
+            };
             gl.bind_texture(eframe::glow::TEXTURE_2D, Some(texture));
             gl.tex_parameter_i32(
                 eframe::glow::TEXTURE_2D,
@@ -135,8 +136,12 @@ impl GpuGlass {
                 eframe::glow::TEXTURE_WRAP_T,
                 eframe::glow::CLAMP_TO_EDGE as i32,
             );
-            let vao = gl.create_vertex_array().ok()?;
-            let vbo = gl.create_buffer().ok()?;
+            let Some(vao) = gl.create_vertex_array().ok() else {
+                return false;
+            };
+            let Some(vbo) = gl.create_buffer().ok() else {
+                return false;
+            };
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(eframe::glow::ARRAY_BUFFER, Some(vbo));
             gl.enable_vertex_attrib_array(0);
@@ -155,6 +160,11 @@ impl GpuGlass {
     ///
     /// # Safety
     /// The GL context must be current on this thread (egui calls the callback while painting).
+    ///
+    /// Nine arguments: the GL context and the callback info, plus one value per shader uniform
+    /// (`rect`, `radius`, `thickness`, `lift`, `fill_alpha`, `dark`). Grouping them would hide the
+    /// 1:1 mapping to the uniforms, so the count is allowed here.
+    #[allow(clippy::too_many_arguments)]
     unsafe fn paint(
         &mut self,
         gl: &eframe::glow::Context,
@@ -207,7 +217,7 @@ impl GpuGlass {
                     0,
                     eframe::glow::RGBA,
                     eframe::glow::UNSIGNED_BYTE,
-                    None,
+                    eframe::glow::PixelUnpackData::Slice(None),
                 );
                 self.tex_w = w;
                 self.tex_h = h;
@@ -228,12 +238,11 @@ impl GpuGlass {
             ];
             gl.bind_buffer(eframe::glow::ARRAY_BUFFER, Some(vbo));
             // SAFETY: an `[f32; 8]` is contiguous with no padding, so its bytes are the vertices.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(
-                    verts.as_ptr() as *const u8,
-                    verts.len() * std::mem::size_of::<f32>(),
-                )
-            };
+            // (Already inside the `unsafe` block above, so no second block is needed.)
+            let bytes = std::slice::from_raw_parts(
+                verts.as_ptr() as *const u8,
+                verts.len() * std::mem::size_of::<f32>(),
+            );
             gl.buffer_data_u8_slice(
                 eframe::glow::ARRAY_BUFFER,
                 bytes,

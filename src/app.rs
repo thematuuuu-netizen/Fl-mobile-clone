@@ -6276,12 +6276,15 @@ mod tests {
             rig.app.settings.ui_scale = (scale * 100.0) as u32;
             rig.frame(vec![]);
             rig.frame(vec![]);
-            assert_eq!(rig.app.main_screen.rows, rows, "{scale}");
             let rect = |label: &str| {
                 let id = egui::Id::new(("transport", label));
                 rig.ctx.read_response(id).unwrap().rect
             };
             let (control, undo, solo) = (rect("CONTROL"), rect("Undo"), rect("SOLO CLIP"));
+            // The row count is read off the buttons themselves: in two rows Undo sits below CONTROL, in
+            // one row it shares CONTROL's top.
+            let actual = if undo.top() >= control.bottom() { 2 } else { 1 };
+            assert_eq!(actual, rows, "{scale}");
             if rows == 2 {
                 assert!(
                     undo.top() >= control.bottom() && solo.right() == undo.left(),

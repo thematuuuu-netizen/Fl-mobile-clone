@@ -15,8 +15,8 @@
 //! the Help menu.
 
 use eframe::egui::{
-    Align, Align2, Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, RichText, Sense,
-    TextEdit, Ui, emath::TSTransform, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, Id, Pos2, Rect, Response, RichText, Sense, TextEdit, Ui,
+    emath::TSTransform, pos2, vec2,
 };
 
 use crate::APP_NAME;
@@ -537,7 +537,7 @@ impl MainMenu {
         // The tab row is a glass segmented control (see `segmented_control`): a glass platter across
         // the panel with a sliding glass indicator pill under the selected tab's label. The menu's
         // chrome is browser text: the `Browser font:` setting's face.
-        self.segmented_control(ui, cx, &l, id);
+        self.segmented_control(ui, cx, l, id);
 
         // The active tab.
         let page = TSTransform::from_translation(vec2(page_dx, 0.0));
@@ -637,13 +637,13 @@ impl MainMenu {
         // from the pill's last position (the repo's projected-momentum snap is simplified to the
         // nearest segment). Both update the tab before the springs below run, so the pill heads
         // straight for the new segment.
-        if response.clicked() {
-            if let Some(at) = response.interact_pointer_pos() {
-                let seg = ((at.x - control.left()) / seg_w).floor() as i32;
-                let seg = seg.clamp(0, (n - 1) as i32) as usize;
-                if seg != selected {
-                    self.tab = Tab::ALL[seg];
-                }
+        if response.clicked()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let seg = ((at.x - control.left()) / seg_w).floor() as i32;
+            let seg = seg.clamp(0, (n - 1) as i32) as usize;
+            if seg != selected {
+                self.tab = Tab::ALL[seg];
             }
         }
         if response.drag_stopped() {

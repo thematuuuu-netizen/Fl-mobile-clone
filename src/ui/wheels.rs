@@ -36,6 +36,11 @@ pub struct Wheels {
 /// Draws the `MOD` and `PITCH` faders in `rects` (left to right) at `values` (MOD's, PITCH's) in the channel
 /// colour `channel`, with no label text over them, and returns what they did. `enabled`: there is a channel to play.
 /// The caps' centres travel `travel` and are `cap` big; MOD's centre line is red, PITCH's white.
+///
+/// Eight arguments: the UI context and the two faders' geometry, values and look, one value each. The two
+/// faders share one function because they are drawn and driven identically; splitting them would duplicate
+/// the whole body, so the count is allowed here.
+#[allow(clippy::too_many_arguments)]
 pub fn wheels(
     ui: &mut Ui,
     cx: &UiCtx,

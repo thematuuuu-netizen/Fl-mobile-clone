@@ -1124,24 +1124,34 @@ fn a_tap_on_the_bars_gap_collapses_the_panel_and_another_opens_it_to_the_recent_
 #[test]
 fn the_shortcuts_toggle_snaps_like_a_release() {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let u = m.u(1.0);
+    // The toggle's screen: the offscreen 1170 × 540 window. Its limits come from the same
+    // `panel_resize::limits` the toggle uses, so the expectations below are the snap rules, not
+    // magic numbers: collapse to the least, open to the recent size, clamp to the greatest less
+    // the bar, floor at the least + 0.75 U.
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
+    let (min, max) = crate::ui::panel_resize::limits(screen);
+    let c = crate::ui::panel_resize::collapsed(&m);
     let at = |preferred: f32, recent: f32| {
         let s = Settings {
             preferred_kbd_size: preferred,
             recent_kbd_size: recent,
             ..Settings::default()
         };
-        let c = crate::ui::panel_resize::collapsed(1, &m);
-        let sizes = toggle_snapped(&s, c, 540.0, &m);
-        (sizes.preferred / U, sizes.recent.map(|r| r / U))
+        let sizes = toggle_snapped(&s, c, screen, &m);
+        (sizes.preferred / u, sizes.recent.map(|r| r / u))
     };
-    // Over the bar: collapse, recent kept.
-    assert_eq!(at(5.0, 7.0), (1.75, None));
-    // At the bar: the recent size, which stays recent; one within min of M (#92: 485 pt) goes to M.
+    // Over the bar: collapse to the least; the recent height is forgotten.
+    assert_eq!(at(5.0, 7.0), (min / u, None));
+    // At the bar: the recent size, which stays recent.
     assert_eq!(at(1.75, 7.0), (7.0, Some(7.0)));
-    let full = (540.0 - (1.65 * U).ceil() - 2.0) / U;
-    assert_eq!(at(1.75, 16.0), (full, Some(full)));
-    // A recent size under c + 0.75 U opens to c + 0.75 U.
-    assert_eq!(at(1.75, 2.0), (2.5, Some(2.5)));
+    // A recent size over the greatest goes to the greatest less the bar.
+    assert_eq!(at(1.75, 16.0), ((max - c) / u, Some((max - c) / u)));
+    // A recent size under min + 0.75 U opens to min + 0.75 U.
+    assert_eq!(
+        at(1.75, 2.0),
+        ((min + 0.75 * u) / u, Some((min + 0.75 * u) / u))
+    );
 }
 
 #[test]
@@ -1307,7 +1317,6 @@ fn a_mod_wheel_move_records_while_armed_and_rolling() {
 
 /// REC's centre on a panel `panel_u` U tall: the REC hole (39.4 % of the chassis width).
 fn transport_rec(panel_u: f32) -> Pos2 {
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let r = regions_at(panel_u);
     let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
     crate::ui::midi_body::hole_rects(panel, crate::ui::midi_body::MidiBody::Black)[2].center()
@@ -1602,13 +1611,14 @@ fn the_shortcut_reopens_a_collapsed_panel_at_every_density_and_ui_scale() {
                 recent_kbd_size: 7.0,
                 ..Settings::default()
             };
-            let c = crate::ui::panel_resize::collapsed(1, &m);
-            let shut = toggle_snapped(&open, c, 2000.0, &m);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 2000.0));
+            let c = crate::ui::panel_resize::collapsed(&m);
+            let shut = toggle_snapped(&open, c, screen, &m);
             let collapsed = Settings {
                 preferred_kbd_size: shut.preferred / u,
                 ..open.clone()
             };
-            let back = toggle_snapped(&collapsed, c, 2000.0, &m);
+            let back = toggle_snapped(&collapsed, c, screen, &m);
             assert!(
                 (back.preferred - 7.0 * u).abs() < 1e-3,
                 "ppp {ppp}, scale {factor}: {back:?}"

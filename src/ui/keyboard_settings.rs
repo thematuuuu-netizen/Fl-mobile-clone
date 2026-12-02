@@ -693,7 +693,7 @@ mod tests {
     use crate::ui::main_screen::Regions;
     use crate::ui::offscreen::{Offscreen, SCREEN, metrics};
     use crate::ui::widgets::pressed;
-    use eframe::egui::{self, epaint::ClippedShape, pos2, vec2};
+    use eframe::egui::{self, Vec2, epaint::ClippedShape, pos2, vec2};
 
     use KeyboardSettingsAction as A;
 
@@ -1186,7 +1186,7 @@ mod tests {
         ] {
             assert_eq!(rig.painted(label), want, "{label}, no notes lane");
         }
-        assert!(!rig.disc(l.wheels) && !rig.disc(l.two_rows) && !rig.disc(l.lock));
+        assert!(!rig.disc(l.two_rows) && !rig.disc(l.lock));
         // A drum channel: the padlock too, lit while the pads are locked.
         let mut rig = Rig::new();
         (rig.settings.notes, rig.settings.drums) = (false, true);
@@ -1198,12 +1198,12 @@ mod tests {
             (rig.actions.last(), rig.settings.lock),
             (Some(&A::Lock(false)), false)
         );
-        // A notes channel, a piano kind: Keyboard and both icons, no chord controls.
+        // A notes channel, a piano kind: Keyboard and the two-rows icon, no chord controls.
         let rig = Rig::with(true, KeyboardMode::Scale);
         let l = rig.layout();
         assert!(rig.painted("Keyboard") && !rig.painted("ChordSet") && !rig.painted("Hold"));
-        assert!(rig.disc(l.wheels) && rig.disc(l.two_rows));
-        // Chords: icon 12, no icon 13, and ChordSet, Octave, Velocity, Timing and Hold.
+        assert!(rig.disc(l.two_rows));
+        // Chords: no two-rows icon, and ChordSet, Octave, Velocity, Timing and Hold.
         let rig = Rig::with(true, KeyboardMode::Chords);
         let l = rig.layout();
         for label in [
@@ -1217,8 +1217,8 @@ mod tests {
         ] {
             assert!(rig.painted(label), "{label} in Chords");
         }
-        assert!(rig.disc(l.wheels) && !rig.disc(l.two_rows));
-        assert!(l.chord_set.left() > l.wheels.x && l.hold.x > l.timing.right());
+        assert!(!rig.disc(l.two_rows));
+        assert!(l.chord_set.left() > l.key_width.right() && l.hold.x > l.timing.right());
         // Strum: no Timing and no Hold.
         let rig = Rig::with(true, KeyboardMode::Strum);
         assert!(rig.painted("ChordSet") && rig.painted("Velocity"));

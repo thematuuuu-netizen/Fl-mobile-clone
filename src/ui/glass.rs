@@ -275,9 +275,6 @@ pub const PRESS_GAIN: f32 = 2.00;
 /// magnetic lean.
 pub const BUTTON_PULL: f32 = 0.70;
 
-/// The standard's velocity stretch is ×1.00: the press spring's own velocity response (its overshoot)
-/// is used as-is, with no extra stretch term.
-
 /// A transport button's glass disc (the Claude prototype's lens, the buttons group — the strongest glass in
 /// the app). The fill is the theme's glass fill brightened from within by the press (`lift` at [`PRESS_GAIN`];
 /// the group's blur is 0, so nothing frosts or dims it — the clearest fill of any group, and no tint: the

@@ -8,5 +8,4 @@ content-out/
 /android/local.properties
 *.jks
 *.keystore
-/docs/
 __pycache__/

@@ -641,7 +641,6 @@ mod tests {
     use crate::ui::offscreen::Offscreen;
     use eframe::egui::{Event, PointerButton, TouchDeviceId, TouchId, TouchPhase};
 
-    const U: f32 = 32.0;
     /// A tall chord keyboard: 440 points, so the six cells are 67.33 points each above a label row at 508.
     const RECT: Rect = Rect {
         min: pos2(0.0, 100.0),
