@@ -78,17 +78,11 @@ const ADD_GAP: f32 = 0.75;
 const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
 /// A disabled icon: `text` at this alpha.
 const DISABLED_ALPHA: f32 = 0.25;
-/// A glass hole button's disc radius, in hole diameters (the v14 glass disc fills its socket and overlaps
-/// the rim a little, so it reads as a raised disc, not a flat one inside the hole).
-const PLAY_RING: f32 = 0.52;
 /// A hovered transport button's colours, × this.
 const HOVER_GAIN: f32 = 1.25;
-/// A caption's inset from each side of its slot.
-const CAPTION_INSET: f32 = 0.2;
-/// A captioned button's icon (or tempo) and caption move up together by this, in U, so the pair is centred in its row:
-/// from the icon art's top (about its centre − 0.3 U) to the 6 pt caption's bottom (about 0.13 U under the bottom
-/// third's centre) is centred on the slot's centre.
-const CAPTION_LIFT: f32 = 0.2;
+/// A stateful transport button at rest (REC unarmed, Play paused, SOLO CLIP off): its icon at this alpha, in
+/// the prototype's off grey (the lens's `.off` state).
+const OFF_ALPHA: f32 = 0.26;
 /// The shadow over the content above the keyboard panel: its height in U, and its alpha at the panel (×255).
 const SHADOW_H: f32 = 0.3;
 const SHADOW_ALPHA: u8 = 26;
@@ -281,9 +275,9 @@ pub struct ScreenActions {
     pub step: Option<Step>,
     /// SOLO CLIP was clicked.
     pub preview: bool,
-    /// GENERATE on the body's left, beside its notch, was clicked (the piano roll only, PR #87): open its
-    /// `Generate` panel. It only shows while the piano roll is the view, so it is absent while a plugin panel
-    /// is open.
+    /// GENERATE was opened from its tab beside the velocity tab (the piano roll only): the tab sets the
+    /// roll's `Generate` panel directly, so this flag is no longer set by the transport — it is kept for the
+    /// app's Generate handling.
     pub generate: bool,
     /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
     pub playhead: Option<u64>,
@@ -364,7 +358,7 @@ pub struct Regions {
     pub window: Rect,
     /// The keyboard settings strip, floating over the window's top: 3 or 6.25 U tall while open, none when closed.
     pub strip: Rect,
-    /// The CONTROL button, for anchoring its menu: the CONTROL hole.
+    /// The CONTROL button, for anchoring its menu: the CONTROL disc.
     pub ctrl: Rect,
 }
 
@@ -399,7 +393,7 @@ impl Regions {
             keyboard,
             window: midi_body::window_rect(panel, MidiBody::Black),
             strip: strip_rect(transport, 0.0, m),
-            ctrl: midi_body::hole_rects(panel, MidiBody::Black)[5],
+            ctrl: midi_body::disc_rects(panel, MidiBody::Black)[5],
         }
     }
 
@@ -416,7 +410,7 @@ impl Regions {
                 window.x_range(),
                 window.top()..=window.top() + m.u(strip_h),
             ),
-            ctrl: midi_body::hole_rects(panel, body)[5],
+            ctrl: midi_body::disc_rects(panel, body)[5],
             ..self
         }
     }
@@ -1446,9 +1440,11 @@ impl MainScreen {
                 actions.sample_row = sample_row::show(ui, cx, regions.window, ink, row);
             }
             None => {
-                let rect = regions.window;
-                // The key width: the setting's, or auto — the window fits 19 white keys — clamped to the app's
-                // 1..=8 U.
+                // The keys' area is the prototype's CALIB, larger than the window: the keys extend under the
+                // bezel and slide behind it, their opaque backing covering the whole area.
+                let rect = midi_body::key_rect(panel, body);
+                // The key width: the setting's, or auto — the key area fits 19 white keys — clamped to the
+                // app's 1..=8 U.
                 let auto = rect.width() / (19.0 * cx.m.u(1.0));
                 self.keys_view.white_w = if input.settings.key_width == 0.0 {
                     auto
@@ -1462,13 +1458,13 @@ impl MainScreen {
                         middle_c - rect.width() / (2.0 * cx.m.u(self.keys_view.white_w));
                     self.keys_initialized = true;
                 }
-                // The second row shows over a window taller than 3.25 U.
+                // The second row shows over a keys area taller than 3.25 U.
                 let piano = keyboard::Piano {
                     rect,
                     two_rows: keyboard::second_row(
                         input.piano,
                         input.settings.show_two_rows,
-                        regions.window,
+                        rect,
                         cx.m,
                     ),
                     view: self.keys_view,
@@ -1479,17 +1475,18 @@ impl MainScreen {
                     view: self.keys_view,
                     ..piano
                 };
-                // The keys sit on the chassis: an opaque backing over the whole window, so no raw
+                // The keys sit on the chassis: an opaque backing over the whole key area, so no raw
                 // body shows through the gaps between the keys.
                 ui.painter()
                     .rect_filled(rect, 0.0, Color32::from_rgb(0x0a, 0x09, 0x08));
-                actions.keys =
-                    keyboard::keyboard(ui, piano, cx, ink, input.settings, input.keyboard);
-                // The keys slide under the window's bezel: the frame shadows over them.
-                keyboard::frame_shadows(
-                    ui.painter(),
-                    rect,
-                    cx.m.u(self.keys_view.white_w),
+                actions.keys = keyboard::keyboard(
+                    ui,
+                    piano,
+                    cx,
+                    ink,
+                    input.settings,
+                    input.keyboard,
+                    Some(rect),
                 );
                 if !input.keyboard.enabled {
                     self.master_notice(ui, cx, rect, input.covered);
@@ -1499,7 +1496,18 @@ impl MainScreen {
         if faders {
             let rects = midi_body::slot_rects(panel, body, cx.m);
             let enabled = input.keyboard.enabled;
-            actions.wheels = wheels::wheels(ui, cx, rects, ink, input.wheels, enabled);
+            let (top, bottom) = midi_body::fader_travel_y(panel, body);
+            let cap = midi_body::fader_cap_size(panel, body);
+            actions.wheels = wheels::wheels(
+                ui,
+                cx,
+                rects,
+                ink,
+                input.wheels,
+                enabled,
+                top..=bottom,
+                cap,
+            );
             if let Some(&(_, v)) = (actions.wheels.moves.iter()).rfind(|m| m.0 == wheels::PITCH) {
                 self.pitch_bent = v != 0.5;
             }
@@ -1827,12 +1835,13 @@ impl MainScreen {
         result.selected.map(|kind| (at, kind))
     }
 
-    /// The transport bar: the ten buttons in the body's holes ([`midi_body::hole_rects`]), glass, icons only — no
-    /// captions, no dividers, no scale name, no BPM text, no meters drawing (the three monitor rects stay blank, see
-    /// below). Sets REWIND's click, the navigation its buttons ask for (the transport's before any other), the `Undo` /
-    /// `Redo` step and the SOLO CLIP click. GENERATE (PR #87) is on the body's left, beside its notch (see below),
-    /// piano-roll only. The BPM and RAM monitors are blank but keep their taps: the BPM rect opens the TempoEditor,
-    /// the RAM rect opens PROJECT scrolled to the Performance block ([`ScreenActions::performance`]).
+    /// The transport bar: the ten glass buttons on the body's discs ([`midi_body::disc_rects`]), icons only —
+    /// no captions, no dividers, no scale name, no BPM text, no meters drawing (the three monitor rects stay
+    /// blank, see below). Sets REWIND's click, the navigation its buttons ask for (the transport's before any
+    /// other), the `Undo` / `Redo` step and the SOLO CLIP click. GENERATE lives in the piano roll now, as its
+    /// own tab beside the velocity tab (see the roll). The BPM and RAM monitors are blank but keep their taps:
+    /// the BPM rect opens the TempoEditor, the RAM rect opens PROJECT scrolled to the Performance block
+    /// ([`ScreenActions::performance`]).
     fn transport(
         &mut self,
         ui: &mut egui::Ui,
@@ -1841,51 +1850,51 @@ impl MainScreen {
         input: ScreenInput,
         actions: &mut ScreenActions,
     ) {
-        let (c, m) = (&cx.theme.colors, cx.m);
-        let text = c.text.to_color32();
         let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
         let body = MidiBody::from_id(input.settings.midi_body);
-        let holes = midi_body::hole_rects(panel, body);
+        let discs = midi_body::disc_rects(panel, body);
         let monitors = midi_body::monitor_rects(panel, body);
         let button = |ui: &mut egui::Ui, name: &str, slot, look: BarButton| {
             bar_button(ui, cx, Id::new(("transport", name)), slot, look)
         };
         let mut nav = None;
 
-        // The holes, left to right: Mixer, Channel Settings, REC, REWIND, Play, CONTROL, SOLO CLIP, Undo, Redo,
+        // The discs, left to right: Mixer, Channel Settings, REC, REWIND, Play, CONTROL, SOLO CLIP, Undo, Redo,
         // expand (↘). All glass, icons only; a latched toggle sits half-sunk with an LED under its glass (see
         // `paint_bar_button`).
         let mixer = BarButton::icon(IconId::Mixer)
             .lit(input.view == View::Mixer)
             .glass();
-        if button(ui, "mixer", holes[0], mixer).clicked() {
+        if button(ui, "mixer", discs[0], mixer).clicked() {
             nav = Some(Nav::Show(View::Mixer));
         }
         let strip = BarButton::icon(IconId::KeyboardSettings)
             .lit(regions.strip.height() > 0.0)
             .glass();
-        if button(ui, "keyboard_settings", holes[1], strip).clicked() {
+        if button(ui, "keyboard_settings", discs[1], strip).clicked() {
             nav = Some(Nav::Toggle(Overlay::KeyboardSettings));
         }
-        // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour and it sits latched.
-        let rec = bar_response(ui, Id::new(("transport", "REC")), holes[2], false);
+        // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour and it sits
+        // latched; unarmed, its icon is the prototype's dimmed off state.
+        let rec = bar_response(ui, Id::new(("transport", "REC")), discs[2], false);
         if rec.clicked() {
             self.armed = !self.armed;
         }
         let look = BarButton::icon(IconId::Record)
             .glass()
             .lit(self.armed)
+            .off(!self.armed)
             .ink(self.armed.then_some(RECORD_COLOR));
-        paint_bar_button(ui, cx, &rec, holes[2], look);
+        paint_bar_button(ui, cx, &rec, discs[2], look);
         let armed = self.armed;
         rec.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, armed, "Arm recording")
         });
         let rewind = BarButton::icon(IconId::Rewind).glass();
-        actions.rewind |= button(ui, "REWIND", holes[3], rewind).clicked();
-        // Play: a glass disc of radius 0.52 hole diameters, tinted in the accent — the transport's one primary
-        // button (prototype v14); a stop square while playing, latched while playing.
-        let play = bar_response(ui, Id::new(("transport", "play")), holes[4], false);
+        actions.rewind |= button(ui, "REWIND", discs[3], rewind).clicked();
+        // Play: the prototype's lens, clear glass like the rest (no accent tint — the prototype's tint is 0);
+        // a stop square while playing, latched while playing, its icon dimmed while paused.
+        let play = bar_response(ui, Id::new(("transport", "play")), discs[4], false);
         if play.clicked() {
             self.playing = !self.playing;
         }
@@ -1898,62 +1907,34 @@ impl MainScreen {
             ui,
             cx,
             &play,
-            holes[4],
-            BarButton::icon(icon).glass().tint(c.accent).lit(self.playing),
+            discs[4],
+            BarButton::icon(icon).glass().lit(self.playing).off(!self.playing),
         );
         let control = BarButton::icon(IconId::Knob).glass();
-        if button(ui, "CONTROL", holes[5], control).clicked() {
+        if button(ui, "CONTROL", discs[5], control).clicked() {
             nav = Some(Nav::Toggle(Overlay::CtrlMenu));
         }
 
-        // SOLO CLIP while the current track has a current clip: latched while on.
+        // SOLO CLIP while the current track has a current clip: latched while on, its icon dimmed while off.
         if input.can_preview {
             let on = input.preview.is_some();
-            let solo = BarButton::icon(IconId::SoloClip).glass().lit(on);
-            actions.preview = button(ui, "SOLO CLIP", holes[6], solo).clicked();
+            let solo = BarButton::icon(IconId::SoloClip).glass().lit(on).off(!on);
+            actions.preview = button(ui, "SOLO CLIP", discs[6], solo).clicked();
         }
 
         // Undo and Redo always, greyed and deaf while there is nothing to step.
         let (can_undo, can_redo) = input.history;
         for (slot, name, icon, can, step) in [
-            (holes[7], "Undo", IconId::Undo, can_undo, Step::Undo),
-            (holes[8], "Redo", IconId::Redo, can_redo, Step::Redo),
+            (discs[7], "Undo", IconId::Undo, can_undo, Step::Undo),
+            (discs[8], "Redo", IconId::Redo, can_redo, Step::Redo),
         ] {
             if button(ui, name, slot, BarButton::icon(icon).glass().enabled(can)).clicked() {
                 actions.step = Some(step);
             }
         }
         // It only hides the keyboard panel, in every view; the `↖` brings it back. The view and the overlays stay.
-        if button(ui, "hide", holes[9], BarButton::icon(IconId::Hide).glass()).clicked() {
+        if button(ui, "hide", discs[9], BarButton::icon(IconId::Hide).glass()).clicked() {
             self.panel_hidden = true;
-        }
-
-        // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, on the body's left: a small notch tab
-        // at the far left of the leather band under the button row (mirroring the right side's GENERATE tab),
-        // with the GENERATE button beside it. It is on the body, not in the bar band. The notch is a visual
-        // tab only; GENERATE opens the roll's `Generate` panel. Both are sized by the holes' diameter, so they
-        // scale with the body; the band is empty chassis (below the holes, above the window).
-        if matches!(input.view, View::PianoRoll(_)) {
-            let d = holes[0].width();
-            let top = holes[0].bottom() + 0.15 * d;
-            let notch = Rect::from_min_size(
-                pos2(panel.left() + 0.1 * d, top),
-                vec2(0.35 * d, 0.8 * d),
-            );
-            ui.painter()
-                .rect_filled(notch, 0.25 * d, c.module_fill.to_color32());
-            ui.painter().rect_stroke(
-                notch,
-                0.25 * d,
-                egui::Stroke::new(1.0, text),
-                egui::StrokeKind::Inside,
-            );
-            let at = Rect::from_min_size(
-                pos2(notch.right() + 0.1 * d, top),
-                Vec2::splat(d),
-            );
-            let look = BarButton::icon(IconId::Randomize).caption("GENERATE");
-            actions.generate = button(ui, "generate", at, look).clicked();
         }
 
         // The monitors stay blank, but their taps stay: the BPM rect opens the TempoEditor, the RAM rect opens
@@ -1978,7 +1959,7 @@ impl MainScreen {
             nav = Some(Nav::Open(Overlay::MainMenu(MenuTab::Project)));
         }
         actions.nav = nav.or(actions.nav.take());
-        transport_tips(ui, &holes, &monitors, input.can_preview, self.playing);
+        transport_tips(ui, &discs, &monitors, input.can_preview, self.playing);
     }
 }
 
@@ -1994,24 +1975,24 @@ fn add_channel_popup_bounds(anchor: Pos2, screen: Rect, m: Metrics) -> Rect {
 /// monitors' taps (the monitors are blank, but their tips say what a tap there does). `solo`: SOLO CLIP shows.
 fn transport_tips(
     ui: &egui::Ui,
-    holes: &[Rect; 10],
+    discs: &[Rect; 10],
     monitors: &[Rect; 3],
     solo: bool,
     playing: bool,
 ) {
     let play = if playing { "Stop" } else { "Play" };
     let tips = [
-        (Some(holes[0]), "Main mixer", Some("showMainMixer")),
-        (Some(holes[1]), "Keyboard settings", Some("kbdSettings")),
-        (Some(holes[2]), "Record", Some("armRecord")),
-        (Some(holes[3]), "Rewind", Some("rewind")),
-        (Some(holes[4]), play, Some("play")),
-        (Some(holes[5]), "Recent control", None),
-        (solo.then_some(holes[6]), "Solo clip", None),
-        (Some(holes[7]), "Undo", Some("undo")),
-        (Some(holes[8]), "Redo", Some("redo")),
+        (Some(discs[0]), "Main mixer", Some("showMainMixer")),
+        (Some(discs[1]), "Keyboard settings", Some("kbdSettings")),
+        (Some(discs[2]), "Record", Some("armRecord")),
+        (Some(discs[3]), "Rewind", Some("rewind")),
+        (Some(discs[4]), play, Some("play")),
+        (Some(discs[5]), "Recent control", None),
+        (solo.then_some(discs[6]), "Solo clip", None),
+        (Some(discs[7]), "Undo", Some("undo")),
+        (Some(discs[8]), "Redo", Some("redo")),
         (
-            Some(holes[9]),
+            Some(discs[9]),
             "Hide keyboard panel",
             Some("showTransport"),
         ),
@@ -2027,22 +2008,22 @@ fn transport_tips(
 
 /// A transport button's look ([`bar_button`]).
 #[derive(Clone, Copy, Default)]
-struct BarButton<'a> {
+struct BarButton {
     icon: Option<IconId>,
-    caption: &'a str,
     /// Latched: the button sits half-sunk in its socket with an LED under its glass (a toggle's on state, or Play
     /// while playing).
     lit: bool,
+    /// Off: a stateful button at rest (REC unarmed, Play paused, SOLO CLIP off) — its icon is the prototype's
+    /// dimmed off grey (see [`paint_bar_button`]).
+    off: bool,
     /// The icon's colour instead of `text`.
     ink: Option<crate::theme::Rgba>,
     disabled: bool,
-    /// A v14 glass transport button: a glass disc under the icon (the centre transport group).
+    /// A glass transport button: a glass disc under the icon (the buttons group).
     glass: bool,
-    /// The disc's tint, for the one primary button (play, in the theme's accent).
-    tint: Option<crate::theme::Rgba>,
 }
 
-impl<'a> BarButton<'a> {
+impl BarButton {
     fn icon(icon: IconId) -> Self {
         Self {
             icon: Some(icon),
@@ -2050,24 +2031,17 @@ impl<'a> BarButton<'a> {
         }
     }
 
-    fn caption(self, caption: &'a str) -> Self {
-        Self { caption, ..self }
-    }
-
     fn lit(self, lit: bool) -> Self {
         Self { lit, ..self }
+    }
+
+    fn off(self, off: bool) -> Self {
+        Self { off, ..self }
     }
 
     fn glass(self) -> Self {
         Self {
             glass: true,
-            ..self
-        }
-    }
-
-    fn tint(self, tint: crate::theme::Rgba) -> Self {
-        Self {
-            tint: Some(tint),
             ..self
         }
     }
@@ -2082,19 +2056,6 @@ impl<'a> BarButton<'a> {
             ..self
         }
     }
-}
-
-/// Where a transport button in `slot` centres its icon (or tempo) and lays out its caption ([`caption_rect`]): the
-/// slot, lifted by [`CAPTION_LIFT`] when `captioned`.
-fn content_rect(slot: Rect, captioned: bool, m: &Metrics) -> Rect {
-    let lift = if captioned { m.u(CAPTION_LIFT) } else { 0.0 };
-    slot.translate(vec2(0.0, -lift))
-}
-
-/// A transport caption's area in `slot` ([`content_rect`]): its bottom third. The icon (or the tempo) is centred in it.
-fn caption_rect(slot: Rect) -> Rect {
-    slot.split_top_bottom_at_y(slot.top() + slot.height() * 2.0 / 3.0)
-        .1
 }
 
 /// A transport button over `slot` ([`bar_response`], [`paint_bar_button`]).
@@ -2122,12 +2083,13 @@ fn bar_response(ui: &mut egui::Ui, id: Id, slot: Rect, disabled: bool) -> egui::
     }
 }
 
-/// A transport button's look over `slot`, with no fill at rest: its icon in `text` (or `look.ink`), over its 6 pt
-/// caption (GENERATE's, on the body; the hole buttons have none), inset 0.2 U each side; with `glass`, a v14 glass
-/// disc of radius 0.52 hole diameters under the icon (see the branch below) — the disc fills its socket and overlaps
-/// the rim a little, and a press sinks it into the socket with real travel, springing back (the spring's own
-/// overshoot is the velocity response); a latched toggle sits half-sunk with an LED under its glass. A hovering
-/// mouse (on `response`) brightens it ×1.25. Disabled, the icon is at α 0.25.
+/// A transport button's look over `slot` (the glass disc itself, [`midi_body::disc_rects`]), with no fill at
+/// rest: its icon in `text` (or `look.ink`), 46 % of the disc's diameter (the prototype's glyph size); with
+/// `glass`, the prototype's lens under the icon (see [`glass::paint_transport_disc`]) — the disc fills its
+/// socket and overlaps the rim a little, and a press sinks it into the socket with real travel, springing back
+/// (the spring's own overshoot is the velocity response); a latched toggle sits half-sunk with an LED under its
+/// glass. A hovering mouse (on `response`) brightens it ×1.25. Disabled, the icon is at α 0.25; off, it is the
+/// prototype's dimmed grey at α 0.26.
 fn paint_bar_button(
     ui: &egui::Ui,
     cx: &UiCtx,
@@ -2144,16 +2106,16 @@ fn paint_bar_button(
             color
         }
     };
-    let text = c.text.to_color32();
     let mut ink = look.ink.unwrap_or(c.text).to_color32();
-    let mut content = content_rect(slot, !look.caption.is_empty(), m);
+    let mut content = slot;
     if look.glass {
-        // A v14 glass transport button (the buttons group, `glass::BUTTONS`): a glass disc under the
-        // icon, pressed on the group's own spring (stiffness ×1.15, damping ×1.00 against the app's
-        // 340/24), swelling at twice the base amount (the standard's press intensity ×2.00). While
-        // pressed the whole button leans toward the pointer — the prototype's magnetic pull at the
-        // standard's ×0.70 — gated by the lift so it eases in and out with the spring; the spring's
-        // own overshoot is the velocity response (velocity stretch ×1.00, no extra stretch term).
+        // A glass transport button (the buttons group, `glass::BUTTONS`): the disc under the icon, pressed on
+        // the group's own spring (stiffness ×1.15, damping ×1.00 against the app's 340/24), at twice the base
+        // press intensity (the standard's press ×2.00) — the disc does not swell on press (the prototype's web
+        // lens does, but in the app that reads as growth, not a sink). While pressed the whole button leans
+        // toward the pointer — the prototype's magnetic pull at the standard's ×0.70 — gated by the lift so it
+        // eases in and out with the spring; the spring's own overshoot is the velocity response (velocity
+        // stretch ×1.00, no extra stretch term).
         let lift = crate::ui::anim::press_lift_with(
             ui.ctx(),
             response.id,
@@ -2161,7 +2123,7 @@ fn paint_bar_button(
             crate::ui::glass::SPRING_STIFFNESS,
             crate::ui::glass::SPRING_DAMPING,
         );
-        let r = PLAY_RING * slot.width() * (1.0 + 0.04 * crate::ui::glass::PRESS_GAIN * lift);
+        let r = slot.width() / 2.0;
         let mut center = content.center();
         // The press sinks the disc into its socket: 0.10 r down at full lift (real travel, springing back on
         // release), and a latched toggle sits half-sunk at 0.045 r. The sink moves the icon with the disc.
@@ -2182,14 +2144,7 @@ fn paint_bar_button(
                 content = content.translate(lean);
             }
         }
-        crate::ui::glass::paint_transport_disc(
-            ui.painter(),
-            center,
-            r,
-            c,
-            look.tint.map(|t| t.to_color32()),
-            lift,
-        );
+        crate::ui::glass::paint_transport_disc(ui.painter(), center, r, c, lift);
         // A latched toggle's LED under its glass: a halo and a dot in its ink, below the icon inside the disc.
         if look.lit {
             let at = center + vec2(0.0, 0.55 * r);
@@ -2200,23 +2155,18 @@ fn paint_bar_button(
     }
     if look.disabled {
         ink = ink.gamma_multiply(DISABLED_ALPHA);
+    } else if look.off {
+        ink = Color32::from_rgb(0xa7, 0xad, 0xb6).gamma_multiply(OFF_ALPHA);
     }
-    // While held, only the icon turns red (the record colour); the glass disc and its tint do not change.
+    // While held, only the icon turns red (the record colour); the glass disc does not change.
     let icon_ink = if response.is_pointer_button_down_on() {
         crate::theme::RECORD_COLOR.to_color32()
     } else {
         tone(ink)
     };
     if let Some(icon) = look.icon {
-        draw_icon(ui.painter(), content, icon, icon_ink, 1.0, m);
-    }
-    if !look.caption.is_empty() {
-        let at = caption_rect(content)
-            .shrink2(vec2(m.u(CAPTION_INSET), 0.0))
-            .center();
-        let font = m.font_id(FontSize::Pt6);
-        ui.painter()
-            .text(at, Align2::CENTER_CENTER, look.caption, font, tone(text));
+        let factor = 0.46 * slot.width() / m.u(4.0 / 3.0);
+        draw_icon(ui.painter(), content, icon, icon_ink, factor, m);
     }
 }
 

@@ -267,30 +267,30 @@ pub const BUTTON_PULL: f32 = 0.70;
 /// The standard's velocity stretch is ×1.00: the press spring's own velocity response (its overshoot)
 /// is used as-is, with no extra stretch term.
 
-/// A transport button's glass disc (prototype v14, the buttons group — the strongest glass in the app).
-/// The fill is the theme's glass fill brightened from within by the press (`lift` at [`PRESS_GAIN`];
-/// the group's blur is 0, so nothing frosts or dims it — the clearest fill of any group). The border
-/// and the top highlight are strengthened by the group's refraction (×1.40, the strongest edge in the
-/// app). The dispersion (0.060) is the rim's chromatic fringe: the highlight arc drawn twice more,
-/// shifted a hair to each side — warm to the left, cool to the right — under the main arc. `tint`
-/// colours the one primary button (play, in the theme's accent); every other transport button stays
-/// clear glass.
+/// A transport button's glass disc (the Claude prototype's lens, the buttons group — the strongest glass in
+/// the app). The fill is the theme's glass fill brightened from within by the press (`lift` at [`PRESS_GAIN`];
+/// the group's blur is 0, so nothing frosts or dims it — the clearest fill of any group, and no tint: the
+/// prototype's tint is 0 for all ten buttons). The border and the top highlight are strengthened by the
+/// group's refraction (×1.40, the strongest edge in the app). The dispersion (0.060) is the rim's chromatic
+/// fringe: the highlight arc drawn twice more, shifted a hair to each side — warm to the left, cool to the
+/// right — under the main arc. A press raises the refraction gain (the prototype's `gain.t`, 1 → 1.7): the
+/// border, highlight and fringe all strengthen with `lift` (the displacement itself has no egui analogue).
+/// The rim is the prototype's own, a subtle top-edge light — NOT the deleted archisvaze full-ring specular
+/// rim: `rimShade`, a 1 px white ring at α 0.30 masked to the top 18 % (fading by 56 %), and `rimLight`, the
+/// top inner glow at opacity 0.16. It is flagged to the user for veto; see REDESIGN.md §13.
 pub fn paint_transport_disc(
     painter: &Painter,
     center: egui::Pos2,
     r: f32,
     colors: &ThemeColors,
-    tint: Option<Color32>,
     lift: f32,
 ) {
-    let mut fill = lifted_fill(colors, lift * PRESS_GAIN);
-    if let Some(tint) = tint {
-        fill = tinted(fill, tint, 0.45);
-    }
+    let gain = 1.0 + 0.7 * lift;
+    let fill = lifted_fill(colors, lift * PRESS_GAIN);
     painter.circle_filled(center, r, fill);
     let border = colors.glass_border();
     let border = crate::theme::Rgba {
-        a: (border.a * BUTTONS.refraction).min(1.0),
+        a: (border.a * BUTTONS.refraction * gain).min(1.0),
         ..border
     }
     .to_color32();
@@ -298,24 +298,23 @@ pub fn paint_transport_disc(
     // The highlight: an arc across the top, inset from the rim (as in [`paint_glass_disc`]), with the
     // dispersion's fringe under its main pass.
     let highlight = colors.glass_highlight();
-    let strength = (highlight.a * BUTTONS.refraction).min(1.0);
-    let arc = |c: egui::Pos2| -> Vec<egui::Pos2> {
-        let inner = r * 0.80;
+    let strength = (highlight.a * BUTTONS.refraction * gain).min(1.0);
+    let arc = |c: egui::Pos2, radius: f32, from: f32, to: f32| -> Vec<egui::Pos2> {
         (0..=12)
             .map(|i| {
-                let a = (200.0 + 140.0 * i as f32 / 12.0).to_radians();
-                c + egui::vec2(inner * a.cos(), inner * a.sin())
+                let a = (from + (to - from) * i as f32 / 12.0).to_radians();
+                c + egui::vec2(radius * a.cos(), radius * a.sin())
             })
             .collect()
     };
     let fringe = (strength * 0.30 * 255.0) as u8;
     let shift = r * BUTTONS.dispersion;
     painter.add(egui::Shape::line(
-        arc(center + egui::vec2(-shift, 0.0)),
+        arc(center + egui::vec2(-shift, 0.0), r * 0.80, 200.0, 340.0),
         Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 96, 64, fringe)),
     ));
     painter.add(egui::Shape::line(
-        arc(center + egui::vec2(shift, 0.0)),
+        arc(center + egui::vec2(shift, 0.0), r * 0.80, 200.0, 340.0),
         Stroke::new(1.5, Color32::from_rgba_unmultiplied(80, 150, 255, fringe)),
     ));
     let main = crate::theme::Rgba {
@@ -323,7 +322,33 @@ pub fn paint_transport_disc(
         ..highlight
     }
     .to_color32();
-    painter.add(egui::Shape::line(arc(center), Stroke::new(1.5, main)));
+    painter.add(egui::Shape::line(
+        arc(center, r * 0.80, 200.0, 340.0),
+        Stroke::new(1.5, main),
+    ));
+    // The rim: `rimShade`, a 1 px white ring at α 0.30, its top arc full and its flanks stepped down (the
+    // prototype's mask: full over the top 18 %, gone by 56 %); and `rimLight`, the top inner glow at opacity
+    // 0.16 — a sharp glow just inside the edge and a softer, deeper one.
+    painter.add(egui::Shape::line(
+        arc(center, r - 0.5, 220.0, 320.0),
+        Stroke::new(1.0, Color32::from_white_alpha(77)),
+    ));
+    painter.add(egui::Shape::line(
+        arc(center, r - 0.5, 195.0, 220.0),
+        Stroke::new(1.0, Color32::from_white_alpha(38)),
+    ));
+    painter.add(egui::Shape::line(
+        arc(center, r - 0.5, 320.0, 345.0),
+        Stroke::new(1.0, Color32::from_white_alpha(38)),
+    ));
+    painter.add(egui::Shape::line(
+        arc(center, r - 2.0, 205.0, 335.0),
+        Stroke::new(2.0, Color32::from_white_alpha(41)),
+    ));
+    painter.add(egui::Shape::line(
+        arc(center, r - 8.0, 215.0, 325.0),
+        Stroke::new(5.0, Color32::from_white_alpha(35)),
+    ));
 }
 
 #[cfg(test)]

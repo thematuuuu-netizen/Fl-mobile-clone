@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use eframe::egui::{self, Align2, Color32, Id, Pos2, Rangef, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rangef, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::metrics::Metrics;
 use crate::settings::Settings;
@@ -14,6 +14,8 @@ use crate::ui::{buttons, midi_body, Finger, UiCtx, fingers, focus_lost, widgets}
 const BLACK_KEY_W: f32 = 0.7;
 /// Black key height, as a fraction of the keyboard height.
 const BLACK_KEY_H: f32 = 0.6;
+/// A white key's notches' floor depth, as a fraction of the key's height: the black key (0.6) plus its 0.02 gap
+/// (the prototype's `nyf`).
 /// The 19-key prototype's ivory plastic: its vertical gradient's top, middle and bottom.
 const IVORY_TOP: Color32 = Color32::from_rgb(0xe4, 0xe2, 0xdd);
 const IVORY_MID: Color32 = Color32::from_rgb(0xeb, 0xe9, 0xe5);
@@ -341,11 +343,16 @@ pub fn keyboard(
     channel: Color32,
     settings: &Settings,
     input: KeyInput,
+    bezel: Option<Rect>,
 ) -> Played {
-    keyboard_at(ui, Id::new("keyboard"), piano, cx, channel, settings, input)
+    keyboard_at(ui, Id::new("keyboard"), piano, cx, channel, settings, input, bezel)
 }
 
 /// [`keyboard`] as the widget `id`: a second keyboard, beside the panel's (the preset picker's keys, #98).
+/// `bezel` is the frame the keys slide under (the panel's key area): its shadows are drawn over the white keys
+/// and under the black keys (the prototype's `drawKeys` order), its side widths from the keys' slot width;
+/// `None` draws no bezel.
+#[allow(clippy::too_many_arguments)]
 pub fn keyboard_at(
     ui: &mut egui::Ui,
     id: Id,
@@ -354,6 +361,7 @@ pub fn keyboard_at(
     channel: Color32,
     settings: &Settings,
     input: KeyInput,
+    bezel: Option<Rect>,
 ) -> Played {
     let piano = piano.into();
     let m = cx.m;
@@ -436,7 +444,7 @@ pub fn keyboard_at(
     let sides = Rect::from_x_y_ranges(piano.rect.x_range(), Rangef::EVERYTHING);
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(sides));
     let lit = held | input.sounding;
-    paint(&painter, &rows, cx, channel, settings, input, &press, lit);
+    paint(&painter, &rows, cx, channel, settings, input, &press, lit, bezel);
     played
 }
 
@@ -454,11 +462,13 @@ pub fn let_go_at(ctx: &egui::Context, id: Id) {
 #[allow(clippy::too_many_arguments)]
 /// The keys, painted as the 19-key prototype's: white keys in matte ivory plastic (a vertical gradient
 /// `#e4e2dd` → `#ebe9e5` → `#f0eeea`, a horizontal sheen, fine grain, a bottom fade with its bright and dark
-/// lines, a rounded 1.8 px stroke), black keys as the prototype's photo over a dark base with a soft cast
-/// shadow. A pressed key sinks a little and darkens (`rgba(28,22,16,.17)` at full press, its alpha the press
-/// amount) — the spring is [`press_spring`]. The row is backed by [`KEY_BACKING`], so no body shows through
-/// the gaps. The channel colour and the sounding state no longer colour the keys: a key's root and range are
-/// shown by its label alone (see [`key_name`]).
+/// lines, a rounded 1.8 px stroke), notched where the black keys sit, with dual edge shadows (dark up-left,
+/// white down-right); black keys as the prototype's photo over a dark base with a soft cast shadow. A pressed
+/// key sinks a little and darkens (`rgba(28,22,16,.17)` at full press, its alpha the press amount) — the spring
+/// is [`press_spring`]. The row is backed by [`KEY_BACKING`], so no body shows through the gaps. The bezel
+/// (`bezel`, the panel's key area) is drawn over the white keys and under the black keys, the prototype's
+/// `drawKeys` order. The channel colour and the sounding state no longer colour the keys: a key's root and
+/// range are shown by its label alone (see [`key_name`]).
 ///
 /// - Roots: the keys of the project key's pitch class (C under Chromatic), only for a channel that supports key-lock
 ///   (the keys play a channel, [`KeyInput::enabled`]; the app's key-lock takes every channel).
@@ -478,6 +488,7 @@ fn paint(
     input: KeyInput,
     press: &[f32; 128],
     _sounding: u128,
+    bezel: Option<Rect>,
 ) {
     let (colors, m) = (&cx.theme.colors, cx.m);
     let (ppp, u) = (m.ppp(), m.u_px());
@@ -498,6 +509,16 @@ fn paint(
         let (r, g, b) = PRESS_DARKEN;
         Color32::from_rgba_unmultiplied(r, g, b, (0.17 * p(midi) * 255.0).round() as u8)
     };
+    // A white key's slot width, in points, from the first white key in any row: the notches and the bezel's
+    // side shadows are measured from it.
+    let slot_w = rows
+        .iter()
+        .flat_map(|r| r.keys.iter().filter(|k| !k.black))
+        .map(|k| k.x.span())
+        .next()
+        .unwrap_or(0.0);
+    // The white keys first, then the bezel over them, then the black keys and the labels: the prototype's
+    // `drawKeys` order, so the bezel never darkens a black key.
     for row in rows {
         // The backing: the keys sit on it, so no body shows through the gaps.
         painter.rect_filled(row.rect, 0.0, KEY_BACKING);
@@ -510,9 +531,31 @@ fn paint(
         let y = rect.y_range();
         let s = y.span() / 312.0;
         let sp = s / ppp;
+        // The black keys' photo width, in device pixels: BH × 106/640 (the photo's aspect).
+        let bw = BLACK_KEY_H * y.span() * 106.0 / 640.0;
+        let w = slot_w * ppp;
         for key in row.keys.iter().filter(|k| !k.black) {
             let (midi, r) = (key.midi, white_px(x(key), y, u, p(key.midi)));
             let body = r.body / ppp;
+            // The notches where the black keys beside this one sit (the prototype's `bake`: half the black
+            // key's width over the slot, plus its degree's offset, plus the 0.02 margin, clamped to 0.46).
+            let (nl, nr) = notch_fractions(&row.keys, midi, bw, w);
+            let path = notched_key_path(body, nl, nr, NOTCH_DEPTH, sp);
+            // The dual edge shadows: the key's own outline, offset up-left in dark and down-right in white
+            // (the prototype's canvas shadows, blur 3.5 — egui has no blur, so the visible edge is about half
+            // the nominal alpha, and the silhouette is the offset outline itself).
+            fill_path(
+                painter,
+                &path,
+                vec2(-1.5 * sp, -1.5 * sp),
+                Color32::from_rgba_unmultiplied(60, 52, 40, 48),
+            );
+            fill_path(
+                painter,
+                &path,
+                vec2(2.0 * sp, 2.0 * sp),
+                Color32::from_white_alpha(122),
+            );
             // The ivory base, so the key reads matte ivory even where the gradient is not drawn.
             fill(r.body, IVORY_MID);
             // The vertical gradient (top → mid → bottom) and the horizontal sheen, as meshes over the base.
@@ -549,9 +592,35 @@ fn paint(
                 ),
                 Color32::from_rgba_unmultiplied(70, 64, 54, 140),
             );
-            // The rounded stroke: the key's edge, 1.8 px in `rgba(95,88,76,.38)`.
+            // The notches, cut back to the backing: the black keys sit in them, so only a dark sliver shows
+            // between a black key and its notch's wall.
+            if nl > 0.0 {
+                fill(
+                    Rect::from_min_max(
+                        r.body.left_top(),
+                        pos2(
+                            r.body.left() + nl * r.body.width(),
+                            r.body.top() + NOTCH_DEPTH * r.body.height(),
+                        ),
+                    ),
+                    KEY_BACKING,
+                );
+            }
+            if nr > 0.0 {
+                fill(
+                    Rect::from_min_max(
+                        pos2(r.body.right() - nr * r.body.width(), r.body.top()),
+                        pos2(
+                            r.body.right(),
+                            r.body.top() + NOTCH_DEPTH * r.body.height(),
+                        ),
+                    ),
+                    KEY_BACKING,
+                );
+            }
+            // The rounded stroke, following the notches: the key's edge, 1.8 px in `rgba(95,88,76,.38)`.
             painter.add(egui::Shape::closed_line(
-                rounded_rect_path(body, 5.0 * sp, 5.0 * sp, 7.0 * sp, 7.0 * sp),
+                path,
                 egui::Stroke::new(1.8 * sp, Color32::from_rgba_unmultiplied(95, 88, 76, 97)),
             ));
             // Pressed: the key darkens, its alpha the press amount.
@@ -559,18 +628,42 @@ fn paint(
                 fill(r.body, darken(midi));
             }
         }
+    }
+    if let Some(frame) = bezel {
+        frame_shadows(painter, frame, slot_w);
+    }
+    for row in rows {
+        if row.rect.height() < m.u(0.5) {
+            continue;
+        }
+        let rect = row.rect * ppp;
+        let x =
+            |k: &KeyboardKey| Rangef::new(rect.left() + k.x.min * ppp, rect.left() + k.x.max * ppp);
+        let y = rect.y_range();
         for key in &row.keys {
             let (midi, root, range) = (key.midi, is_root(key.midi), in_range(key.midi));
             let (label, color) = if key.black {
                 let r = black_px(x(key), y, u, p(midi));
                 let photo = r.body / ppp;
-                // The cast shadow, offset down-right, fading as the key is pressed.
+                // The cast shadow, offset down-right by the prototype's 0.08 and 0.12 of the black key's
+                // width, blurred by 0.18 of it (egui has no blur: three nested rects, the outer faintest).
                 let shadow_a = (0.62 * (1.0 - 0.5 * p(midi)).max(0.25) * 255.0).round() as u8;
                 let shadow = Rect::from_min_size(
-                    r.body.min + vec2(0.08 * r.body.width(), 0.12 * r.body.height()),
+                    r.body.min + vec2(0.08 * r.body.width(), 0.12 * r.body.width()),
                     r.body.size(),
                 );
-                fill(shadow, Color32::from_rgba_unmultiplied(12, 8, 4, shadow_a));
+                let blur = 0.18 * r.body.width();
+                for (expand, gain) in [(blur, 0.25), (blur / 2.0, 0.45), (0.0, 0.75)] {
+                    fill(
+                        shadow.expand(expand),
+                        Color32::from_rgba_unmultiplied(
+                            12,
+                            8,
+                            4,
+                            (f32::from(shadow_a) * gain).round() as u8,
+                        ),
+                    );
+                }
                 // The dark base, so the key reads dark even where the photo is not drawn.
                 fill(r.body, BLACK_KEY_BASE);
                 // The photo itself, over the base.
@@ -599,18 +692,30 @@ fn paint(
 
 /// The frame shadows over the keys in the panel's window (`frame`, one white key `w` points wide): the 19-key
 /// prototype's bezel cue — the keys slide under the window's frame when they scroll, so the frame is fixed to the
-/// window, not to the keys. A top gradient (black α 0.92 → 0 over 64.8 % of the key height), a left edge (α 0.5 → 0
-/// over 0.44 white keys), a right edge (α 0 → 0.32 over 0.28 white keys) and a bottom edge (α 0 → 0.5 over the
-/// bottom 0.8 %). Drawn as meshes, over the keys, after them — and only by the panel, never by the keyboard in
-/// pickers.
+/// window, not to the keys. A top gradient (black α 0.92 → 0.62 → 0.4 → 0.17 → 0.06 → 0 over 64.8 % of the key
+/// height), a left edge (α 0.5 → 0 over 0.44 white keys), a right edge (α 0 → 0.32 over 0.28 white keys) and a
+/// bottom edge (α 0 → 0.5 over the bottom 0.8 %). Drawn as meshes, over the white keys and under the black keys
+/// (see [`paint`]) — and only by the panel, never by the keyboard in pickers.
 pub fn frame_shadows(painter: &egui::Painter, frame: Rect, w: f32) {
     if frame.is_negative() || w <= 0.0 {
         return;
     }
     let black = |a: u8| Color32::from_black_alpha(a);
-    // Top: black α 0.92 at the top fading to 0 at 64.8 % of the height.
+    // Top: the prototype's six stops over 64.8 % of the height (α 0.92, 0.62, 0.4, 0.17, 0.06, 0).
     let top = frame.with_max_y(frame.top() + 0.648 * frame.height());
-    buttons::gradient(painter, top, black(235), Color32::TRANSPARENT);
+    buttons::gradient_stops(
+        painter,
+        top,
+        &[
+            (0.0, black(235)),
+            (0.03, black(158)),
+            (0.08, black(102)),
+            (0.2, black(43)),
+            (0.45, black(15)),
+            (1.0, Color32::TRANSPARENT),
+        ],
+        false,
+    );
     // Bottom: 0 at its top fading to α 0.5 at the bottom edge, over the bottom 0.8 %.
     let bottom = frame.with_min_y(frame.bottom() - 0.008 * frame.height());
     buttons::gradient(painter, bottom, Color32::TRANSPARENT, black(128));
@@ -638,27 +743,98 @@ fn h_gradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32
     painter.add(mesh);
 }
 
-/// A rounded rectangle's outline as points, its corners' radii `tl`, `tr`, `br`, `bl` — the 19-key prototype's
-/// white key corners (top 5, bottom 7, in its scale), each sampled every 15°.
-fn rounded_rect_path(rect: Rect, tl: f32, tr: f32, br: f32, bl: f32) -> Vec<Pos2> {
-    let mut pts = Vec::with_capacity(28);
-    let corners = [
-        (pos2(rect.left() + tl, rect.top() + tl), tl, 180.0),
-        (pos2(rect.right() - tr, rect.top() + tr), tr, 270.0),
-        (pos2(rect.right() - br, rect.bottom() - br), br, 0.0),
-        (pos2(rect.left() + bl, rect.bottom() - bl), bl, 90.0),
-    ];
-    for (centre, r, start) in corners {
-        if r <= 0.0 {
-            pts.push(centre);
-            continue;
-        }
-        for i in 0..=6 {
-            let a = (start + i as f32 * 15.0).to_radians();
-            pts.push(centre + vec2(a.cos() * r, a.sin() * r));
-        }
+/// A white key's notch fractions (`nl`, `nr`: each notch's width over the key's drawn width) from the black
+/// keys beside it in `keys`: the prototype's `bake` — half the black key's width over the slot, plus its
+/// degree's offset, plus the 0.02 margin, clamped to 0.46. `bw` and `w` are the black key's photo width and
+/// the slot width, in the same units. A black key counts only while it is in the row (a scrolled-out neighbour
+/// leaves no notch).
+fn notch_fractions(keys: &[KeyboardKey], midi: u8, bw: f32, w: f32) -> (f32, f32) {
+    let half = if w > 0.0 { bw / (2.0 * w) } else { 0.0 };
+    let off = |m: u8| match m % 12 {
+        1 => -0.055,
+        3 => 0.055,
+        6 => -0.075,
+        8 => 0.0,
+        _ => 0.075,
+    };
+    let has = |m: u8| keys.iter().any(|k| k.midi == m && k.black);
+    let left = if midi > 0 && has(midi - 1) {
+        (half + off(midi - 1) + 0.02).clamp(0.0, 0.46)
+    } else {
+        0.0
+    };
+    let right = if has(midi + 1) {
+        (half - off(midi + 1) + 0.02).clamp(0.0, 0.46)
+    } else {
+        0.0
+    };
+    (left, right)
+}
+
+/// `pts` extended by an arc of radius `r` about `centre`, from `start` degrees sweeping `sweep` degrees (screen
+/// degrees, y down) — seven points, every 15° (a negative sweep runs the arc back).
+fn arc_pts(pts: &mut Vec<Pos2>, centre: Pos2, r: f32, start: f32, sweep: f32) {
+    if r <= 0.0 {
+        pts.push(centre);
+        return;
     }
+    for i in 0..=6 {
+        let a = (start + sweep * i as f32 / 6.0).to_radians();
+        pts.push(centre + vec2(a.cos() * r, a.sin() * r));
+    }
+}
+
+/// A white key's outline, `body` with its black-key notches (`nl`, `nr` the notch widths over the body's width,
+/// `ny` the notch floor's depth over its height): the prototype's `whiteKey` path — its corners, in order, are
+/// the top edge's ends (radius 5), the notch floors' inner corners (3) and outer corners (4), and the bottom
+/// corners (7), each in the prototype's scale (`sp` points per unit). The floors' inner corners are concave
+/// (their arcs sweep back); the rest sweep on. With no notches it is the plain rounded rectangle.
+fn notched_key_path(body: Rect, nl: f32, nr: f32, ny: f32, sp: f32) -> Vec<Pos2> {
+    let (rt, ri, rs, rb) = (5.0 * sp, 3.0 * sp, 4.0 * sp, 7.0 * sp);
+    let (l, t, r, b) = (body.left(), body.top(), body.right(), body.bottom());
+    let (w, ny_y) = (body.width(), t + ny * body.height());
+    let (xl, xr) = (l + nl * w, r - nr * w);
+    let mut pts = Vec::with_capacity(56);
+    // The top edge's right end, down the right side, along the bottom, up the left side, back to the top edge.
+    arc_pts(&mut pts, pos2(xr - rt, t + rt), rt, 270.0, 90.0);
+    if nr > 0.0 {
+        arc_pts(&mut pts, pos2(xr - ri, ny_y + ri), ri, 0.0, -90.0);
+        arc_pts(&mut pts, pos2(r - rs, ny_y + rs), rs, 270.0, 90.0);
+    }
+    arc_pts(&mut pts, pos2(r - rb, b - rb), rb, 0.0, 90.0);
+    arc_pts(&mut pts, pos2(l + rb, b - rb), rb, 90.0, 90.0);
+    if nl > 0.0 {
+        arc_pts(&mut pts, pos2(l + rs, ny_y + rs), rs, 180.0, 90.0);
+        arc_pts(&mut pts, pos2(xl + ri, ny_y + ri), ri, 270.0, -90.0);
+    }
+    arc_pts(&mut pts, pos2(xl + rt, t + rt), rt, 180.0, 90.0);
     pts
+}
+
+/// `points` filled, translated by `offset`, as a triangle fan from the shape's bottom centre — the prototype's
+/// shadow silhouette (egui has no blur, so the fill is the offset outline itself). The notched outline is
+/// star-shaped from its bottom centre, so the fan triangulates it.
+fn fill_path(painter: &egui::Painter, points: &[Pos2], offset: Vec2, color: Color32) {
+    if points.len() < 3 {
+        return;
+    }
+    let (mut min_x, mut max_x, mut max_y) = (f32::MAX, f32::MIN, f32::MIN);
+    for p in points {
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    let centre = pos2((min_x + max_x) / 2.0, max_y - 1.0) + offset;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(centre, color);
+    for p in points {
+        mesh.colored_vertex(*p + offset, color);
+    }
+    for j in 0..points.len() - 1 {
+        mesh.add_triangle(0, j as u32 + 1, j as u32 + 2);
+    }
+    mesh.add_triangle(0, points.len() as u32, 1);
+    painter.add(mesh);
 }
 
 /// One rect in a mesh, as two triangles.
@@ -881,8 +1057,15 @@ mod tests {
                             notes: input.notes | frame.notes,
                             ..input
                         };
-                        played =
-                            keyboard(ui, piano, &cx, Color32::WHITE, &Settings::default(), input);
+                        played = keyboard(
+                            ui,
+                            piano,
+                            &cx,
+                            Color32::WHITE,
+                            &Settings::default(),
+                            input,
+                            None,
+                        );
                     }
                     if frame.cover {
                         let left = KEYBOARD.with_max_x(KEYBOARD.center().x);
@@ -1887,7 +2070,7 @@ mod tests {
                         theme: &theme,
                         m: &m,
                     };
-                    keyboard(ui, KEYBOARD, &cx, Color32::WHITE, settings, input);
+                    keyboard(ui, KEYBOARD, &cx, Color32::WHITE, settings, input, None);
                 });
             }));
         }

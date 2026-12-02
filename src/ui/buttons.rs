@@ -215,17 +215,49 @@ pub fn floating_button(
 
 /// `rect` filled with a vertical gradient from `top` to `bottom`.
 pub fn gradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = egui::Mesh::default();
-    for (p, color) in [
-        (rect.left_top(), top),
-        (rect.right_top(), top),
-        (rect.right_bottom(), bottom),
-        (rect.left_bottom(), bottom),
-    ] {
-        mesh.colored_vertex(p, color);
+    gradient_stops(painter, rect, &[(0.0, top), (1.0, bottom)], false);
+}
+
+/// `rect` filled with a linear gradient through `stops` (offset 0–1 across the rect, with its colour): vertical
+/// unless `horizontal` — the prototype's multi-stop gradients (the keys' bezel shadows, the faders' gunmetal),
+/// which a two-stop gradient cannot draw.
+pub fn gradient_stops(
+    painter: &egui::Painter,
+    rect: Rect,
+    stops: &[(f32, Color32)],
+    horizontal: bool,
+) {
+    if stops.len() < 2 {
+        return;
     }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
+    let mut mesh = egui::Mesh::default();
+    // One quad per stop pair: two vertices on each edge, so the gradient runs across the whole rect.
+    let edge = |t: f32| {
+        if horizontal {
+            (
+                pos2(rect.left() + t * rect.width(), rect.top()),
+                pos2(rect.left() + t * rect.width(), rect.bottom()),
+            )
+        } else {
+            (
+                pos2(rect.left(), rect.top() + t * rect.height()),
+                pos2(rect.right(), rect.top() + t * rect.height()),
+            )
+        }
+    };
+    for i in 0..stops.len() - 1 {
+        let (t0, c0) = stops[i];
+        let (t1, c1) = stops[i + 1];
+        let (a0, b0) = edge(t0);
+        let (a1, b1) = edge(t1);
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(a0, c0);
+        mesh.colored_vertex(a1, c1);
+        mesh.colored_vertex(b1, c1);
+        mesh.colored_vertex(b0, c0);
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base, base + 2, base + 3);
+    }
     painter.add(mesh);
 }
 

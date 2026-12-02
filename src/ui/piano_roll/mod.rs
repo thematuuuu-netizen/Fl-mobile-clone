@@ -134,6 +134,7 @@ use std::hash::{BuildHasher, RandomState};
 
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rangef, Rect, Sense, Vec2, pos2, vec2};
 
+use crate::icons::IconId;
 use crate::params::DRUM_SLOT_PARAMS;
 use crate::song::scales::{CHROMATIC, SCALE_MASKS, scale_to_stored};
 use crate::song::{Clip, Event, LaneKind, PPQ, Song, TimeSig};
@@ -850,7 +851,29 @@ impl PianoRoll {
         let tab_x = (rect.left() + m.u(KEYS_W), &mut self.graph_tab_shift);
         let below = (rect, ruler.bottom());
         let ink = color.to_color32();
-        (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
+        let graph_tab =
+            (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
+        // GENERATE, its own tab like the graph lane's, immediately right of it: the same size and style (a
+        // black tab, the Randomize icon), a tap opening the Generate panel. It shows with the graph tab, in the
+        // piano-roll view only.
+        let left = m.round_px(graph_tab.right() + 2.0 / m.ppp());
+        let gen_tab = Rect::from_x_y_ranges(
+            left..=m.round_px(left + m.u(graph_lane::TAB_W)),
+            graph_tab.top()..=graph_tab.bottom(),
+        );
+        let gen = ui.interact(gen_tab, id.with("generate tab"), Sense::click());
+        crate::ui::tooltip::tip(ui, gen_tab, "Generate", None);
+        graph_lane::paint_tab(
+            &ui.painter_at(rect.with_min_y(ruler.bottom())),
+            gen_tab,
+            IconId::Randomize,
+            ink,
+            gen.hovered(),
+            cx,
+        );
+        if gen.clicked() {
+            self.open_generate(ui.ctx());
+        }
         if !matches!(self.menu, Some(Menu::Humanize(_) | Menu::Generate(_))) {
             self.floating_buttons(ui, grid, &g, song, cx, &mut actions);
         }
@@ -906,8 +929,8 @@ impl PianoRoll {
         actions
     }
 
-    /// Opens the `Generate` panel from the transport bar's GENERATE button (PR #87). Its seed comes from the clock, so
-    /// a second tap writes another progression.
+    /// Opens the `Generate` panel from the piano roll's GENERATE tab, beside the graph lane's tab. Its seed comes
+    /// from the clock, so a second tap writes another progression.
     pub(crate) fn open_generate(&mut self, ctx: &egui::Context) {
         let seed = RandomState::new().hash_one(ctx.input(|i| i.time).to_bits());
         self.menu = Some(Menu::Generate(generate::Panel::new(seed)));

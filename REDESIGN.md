@@ -575,3 +575,183 @@ keyboard, no MOD/PITCH labels, sound present. Open product
 questions carried over: the default panel height (5.0 U shows only a
 sliver of keys), the key-width knob mapping, the fader gunmetal look,
 and whether GENERATE should also show outside the piano roll.
+
+## 13. Piece 1d — the Claude MIDI prototype ported into the app (2026-12-02)
+
+The user sent the combined prototype
+(`midi-keyboard-liquid-glass_0_1zh4.html`: the 19-key keyboard
+engine + the Live Lens v2 glass engine + skeuomorphic faders) and
+ordered the keys and glass buttons in the app EXACTLY like it.
+Fix-2's keys and buttons (commit `ba05265f`) were rejected on their
+phone as completely ruined — this piece REPLACES them with the
+prototype's versions, in one commit. The Android workflow is NOT run
+here — the user runs it and phone-tests the new APK.
+
+### Positions — Claude's HOLES are the source of truth
+
+The user's correction (2026-12-02 12:15) overrides the old locked
+percentages for POSITIONS: the new body image (from the Dec 1 ZIP)
+differs slightly from the original FL Studio Mobile body the old
+percentages were measured from, so Claude's HOLES centres (stage
+coords 1600×900), converted to the app's chassis fractions, win.
+`src/ui/midi_body.rs` was updated to them (per-hole `hole_y`, since
+the pill three sit a little higher than the main seven). Verified
+against the actual body art (Python/PIL on the repo's `.b64`
+masters): every hole centre lands on a transparent pixel in both
+bodies. FUNCTIONS stay the app's locked mapping (Mixer, Channel
+Settings, REC, REWIND, PLAY, CONTROL, SOLO CLIP, undo, redo,
+expand) and icons stay the app's own `src/icons.rs` — the correction
+was about positions only.
+
+### Keys — the prototype's keyboard engine
+
+`src/ui/keyboard.rs` `paint` rewritten to the prototype's
+`whiteKey` / `bake` / `drawKeys`: ivory matte plastic (vertical
+gradient `#e4e2dd → #ebe9e5 → #f0eeea`, horizontal sheen, 160×160
+grain, bottom fade to `rgba(120,114,104,.22)` over the last 7 px,
+bright 1.2 px + dark 1.3 px lines, 1.8 px stroke), dual edge shadows
+(dark `rgba(60,52,40,.38)` −1.5,−1.5; white `rgba(255,255,255,.95)`
++2,+2 — alphas halved, a blurred shadow's visible edge is ~half its
+nominal alpha), rounded corners (top 5, inner 3, side 4, bottom 7),
+notches from `blackOffsets` (C# −0.055, D# +0.055, F# −0.075, G# 0,
+A# +0.075). Black keys reuse the repo's BK photo
+(`assets/midi/black-key.png.b64`, pixels identical to the
+prototype's), BH = 60 % of key height, cast shadow
+`rgba(12,8,4,.62)` blur 0.18×BW offset (+0.08BW, +0.12BW) as three
+stepped nested rects (egui has no blur). Pressed: white sinks
+p×KH×0.0043 + darkens `rgba(28,22,16,.17)` (alpha p), black sinks
+p×BH×0.0098, its shadow fades to 0.25. Spring per key: stiffness
+1150, damping 46. Gap G = max(1.2, W×0.016), W = key-box width / 19.
+Key area = the prototype's CALIB (black 18.3 %, 32.8 %, 75.3 %,
+42.5 %; white 18.2 %, 31.3 %, 75.6 %, 44.8 % of the body image) —
+larger than the window, the keys extending under the bezel and
+sliding behind it; `midi_body::key_rect` is the new key area, the
+panel paints its opaque `#0a0908` backing over it, and the bezel
+shadows are drawn AFTER the white keys and BEFORE the black keys
+(the prototype's `drawKeys` order), via the new `bezel` parameter
+on `keyboard()` (the pickers pass `None`). Row fill stays
+`#0a0908`, not the prototype's `#060505` — a test pins the gap
+colour, and the difference is invisible.
+
+### Glass buttons — the prototype's lens engine
+
+`src/ui/glass.rs` `paint_transport_disc` rewritten to the
+prototype's lens: crystal-clear glass, NO milky frost, NO tint (the
+prototype's tint is 0 for all ten buttons — play's accent tint is
+gone), refraction 1.40, dispersion 0.060, blur 0. Press raises the
+refraction gain 1 → 1.7 (the prototype's `gain.t`; the displacement
+itself has no egui analogue, so the border, highlight and fringe
+strengthen instead). Discs are the prototype's sizes — 71–72 px
+(main seven) and 50 px (pill three) in the 1600-wide stage,
+~1.55× the hole, capping the whole socket (fix-2's 1.04× disc was
+too small). Press = SINK into the hole with spring return (the
+disc does NOT swell on press — the prototype's web lens does, but
+in the app that reads as growth, not a sink) + magnet pull (0.70)
+and the spring's own overshoot as the velocity response. Icon white
+→ RED while held, back to white on release; ONLY the icon changes
+colour. Latched toggles (REC, SOLO CLIP) stay half-sunk + LED under
+the glass. Off state: REC unarmed, Play paused and SOLO CLIP off
+dim their icons to the prototype's off grey `#a7adb6` at α 0.26
+(`OFF_ALPHA`); the momentary buttons stay full-opacity. Icon size
+is 46 % of the disc's diameter (the prototype's glyph size).
+RIM: the prototype's `rimShade` / `rimLight` (subtle top-edge
+light, opacity 0.16, masked to the top 18 %) is implemented
+faithfully — it is NOT the banned archisvaze full-ring specular
+rim, and it is FLAGGED to the user for veto (see Next step). The
+prototype's armed red outer glow was NOT ported: fix-2's latched
+treatment (half-sunk + LED) is kept.
+
+### Faders — the prototype's skeuomorphic caps
+
+`src/ui/widgets/slider.rs` `v_fader` rewritten to the prototype's
+`mkFader` / `drawFader`: gunmetal cap, seven-stop horizontal
+gradient (`#33363c, #7c8087, #43464c, #232529, #43464c, #83878e,
+#2c2e33`), vertical grip ridges on the sides only (masked to the
+edges, full to 18 %, fading to 0 at 30 %), top highlight (white
+α .5 → .05), inset top/bottom shadows, vertical centre line
+(white; red `#ff3b30` for MOD), ground shadow ellipse under the
+cap, rounded corners (9 px) — the gradient mesh follows the rounded
+boundary. Cap 58×72 in the prototype's stage; travel FTOP 386,
+FBOT 523, centre 454.5, converted to the app's slot coordinates
+(`midi_body::fader_travel_y`, `fader_cap_size`). MOD LEFT (red
+slot, red line, stays where left), PITCH RIGHT (dark slot, white
+line) — the prototype has them SWAPPED, do not copy that. NO text
+labels (the prototype has them — not ported) and NO channel-coloured
+fill line (not in the prototype). The display value chases the
+value on the prototype's y spring (resp 0.16, damp 0.72 → stiffness
+2040, damping 65), so the cap lags the finger a little; PITCH's
+VALUE still snaps to 0.5 at once on release while its CAP springs
+back on that spring. While the cap moves it squashes a little
+along its travel (velocity stretch |v|/2600 clamped to 0.10, the
+scale converted to the app's travel), and while held it swells
+12 % on its own spring (resp 0.3, damp 0.7 → stiffness 580,
+damping 34). With the animations off the display sits at the value,
+so the tests stay deterministic. `wheels()` now takes the travel
+and cap size (from `midi_body`) and passes the red line for MOD;
+the label-strip split is gone (the fader takes the whole slot rect
+for input).
+
+### GENERATE — its own tab beside the velocity tab
+
+Fix-2's placement (on the body's left, clipped) was WRONG and is
+removed, with its notch, its caption and `BarButton`'s `caption` /
+`tint`. GENERATE is now its own tab in the piano roll, immediately
+RIGHT of the graph lane's tab: the same size and style (1.7 U ×
+1.25 U black tab, `Randomize` icon), a tap opening the Generate
+panel directly via `open_generate` (it no longer goes through
+`ScreenActions::generate`, which is kept but no longer set by the
+transport). `GraphLane::tab_below` now returns its tab rect, and
+the tab paint is shared as `graph_lane::paint_tab` (the TAB consts
+are `pub(crate)` for the roll).
+
+### Discrepancies resolved (prototype → app)
+
+- The prototype's glyph/action mapping is demo-only and WRONG for
+  the app — the app keeps its locked mapping and its own icons.
+- The prototype's faders are swapped — the app keeps MOD left /
+  PITCH right.
+- The prototype HAS fader labels and a settings panel — neither is
+  ported (the app has its own Settings; GRPS values are already the
+  user's standard defaults).
+- The prototype's WebAudio is demo-only — sound stays the app's own;
+  the keys send the same MIDI notes as the app's own MIDI.
+- The prototype's `.lens.armed` red outer glow is not ported (see
+  above).
+
+### Files changed (one commit)
+
+`src/ui/midi_body.rs`, `src/ui/buttons.rs`, `src/ui/keyboard.rs`,
+`src/ui/glass.rs`, `src/ui/main_screen.rs`,
+`src/ui/widgets/slider.rs`, `src/ui/wheels.rs`,
+`src/ui/graph_lane.rs`, `src/ui/piano_roll/mod.rs`, `REDESIGN.md`
+(this file).
+
+### CI note
+
+`cargo fmt --check` was already red on the previous HEAD
+(`ba05265f`, fix-2) — its long lines predate this piece (e.g. the
+`use` line in `midi_body.rs`, the `grab` signature in
+`main_screen.rs`). This piece's new code is fmt-clean by hand (no
+rustfmt on the VM; lines ≤ 100 cols, braces balanced, diff checked
+against HEAD). If the new run is red on fmt, it is the pre-existing
+failure unless the log names one of this piece's files. This piece
+rewrites the keyboard, fader and tab tests, so if the test job is
+red, check whether the failure is one of this piece's tests or the
+pre-existing unknown one from `390f3e11` — do not fix the
+pre-existing failure unless it is clearly caused by this change. Do
+NOT run the Android workflow until CI is green; the user runs it
+and phone-tests the new APK.
+
+### Next step
+
+The user's phone verdict on the new APK: keys vs the prototype
+(ivory, notches, black-key photo, bezel slide), glass discs
+filling their holes and protruding slightly, faders (gunmetal caps,
+PITCH spring-back), GENERATE tab beside the velocity tab. OPEN:
+the prototype's subtle top-edge rim light is implemented faithfully
+and flagged for veto — if the user says it is the banned rim, delete
+it (the `rimShade` / `rimLight` arcs in `paint_transport_disc`)
+and do not reintroduce any rim. Open product questions carried
+over: the default panel height (5.0 U shows only a sliver of keys),
+the key-width knob mapping, and whether GENERATE should also show
+outside the piano roll.

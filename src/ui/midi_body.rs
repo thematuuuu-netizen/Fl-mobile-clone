@@ -6,8 +6,10 @@
 //! control sits on the chassis by a measured fraction of it, so the layout is the same on any screen: the ten
 //! button holes, the three monitor rects (blank), the keyboard window and the two fader slots.
 //!
-//! Geometry is measured from the PNGs themselves (alpha == 0 holes, window and slots; see the tests): the two
-//! bodies agree within 0.2 % on every hole, so each has its own table and the code never assumes one fits both.
+//! Geometry is measured from the PNGs themselves (alpha == 0 holes, window and slots; see the tests) and from
+//! the Claude prototype's measurement of the same bodies (its HOLES, CALIB and fader travel — the source of
+//! truth for the holes, discs, key area and fader travel, per the user's 2026-12-02 correction): each body has
+//! its own table and the code never assumes one fits both.
 //! Fractions are of the chassis (its width = the panel width, its height = panel width / [`CHASSIS_ASPECT`]).
 //!
 //! The PNGs cannot travel as binary through the repo's tooling (it carries text only), so they are stored as
@@ -62,13 +64,23 @@ struct Geom {
     /// The image's size in pixels.
     img: [usize; 2],
     /// The ten button holes' centres across the chassis, left to right (Mixer, Channel Settings, REC, REWIND,
-    /// PLAY, CONTROL, SOLO CLIP, undo, redo, expand).
+    /// PLAY, CONTROL, SOLO CLIP, undo, redo, expand) — Claude's HOLES from the 2026-12-02 prototype, the
+    /// source of truth (the user's correction: the new body image differs slightly from the original body the
+    /// old locked percentages were measured from, so the prototype's measurement wins).
     hole_x: [f32; 10],
-    /// The holes' centre height and diameter, as fractions of the chassis height and width.
-    hole_y: f32,
+    /// The holes' centre heights, one per hole: the pill three sit a little higher than the main seven.
+    hole_y: [f32; 10],
+    /// The holes' diameter, as a fraction of the chassis width (the socket squares).
     hole_d: f32,
+    /// The glass discs' diameters, one per hole, as fractions of the chassis width: the prototype's 71–72 px
+    /// (main seven) and 50 px (pill three) in its 1600-wide stage — ~1.55× the hole, capping the whole socket.
+    disc_d: [f32; 10],
     /// The keyboard window: left, top, right, bottom, as fractions of the chassis.
     window: [f32; 4],
+    /// The keys' area, left, top, right, bottom, as fractions of the chassis: the prototype's CALIB, which is
+    /// larger than the window — the keys extend under the bezel, sliding behind it, and their opaque backing
+    /// covers the whole area.
+    key_area: [f32; 4],
     /// The fader slots' centre x: MOD on the left, PITCH on the right — the app's order (its left slider is MOD,
     /// its right PITCH, settled 2026-11-23), not the pitch-left convention. As fractions of the chassis width.
     slot_mod_x: f32,
@@ -76,6 +88,12 @@ struct Geom {
     /// Each slot's transparent run, top and bottom, as fractions of the chassis height (MOD's, then PITCH's).
     slot_mod: [f32; 2],
     slot_pitch: [f32; 2],
+    /// The faders' travel, top and bottom cap-centre heights, as fractions of the chassis height: the
+    /// prototype's FTOP 386 and FBOT 523 in its 1600×900 stage (centre 454.5, the PITCH spring-back point).
+    fader_travel: [f32; 2],
+    /// The fader cap's size, width and height, as fractions of the chassis width and height: the prototype's
+    /// 58×72 in its stage.
+    fader_cap: [f32; 2],
     /// The three monitor rects (22.2 %, 55.9 %, 88.0 %): left, top, right, bottom, as fractions of the chassis.
     monitors: [[f32; 4]; 3],
 }
@@ -84,15 +102,23 @@ const BLACK: Geom = Geom {
     frame: [0.03125, 0.19028, 0.93750, 0.59861],
     img: [2560, 1440],
     hole_x: [
-        0.05000, 0.10875, 0.39417, 0.45000, 0.50583, 0.61625, 0.67750, 0.75583, 0.81167, 0.95167,
+        0.04900, 0.10827, 0.39440, 0.45033, 0.50633, 0.61680, 0.67807, 0.75647, 0.81220, 0.95227,
     ],
-    hole_y: 0.12065,
+    hole_y: [
+        0.12111, 0.12111, 0.12074, 0.12074, 0.12019, 0.12056, 0.11963, 0.11666, 0.11684, 0.11703,
+    ],
     hole_d: 0.02917,
+    disc_d: [
+        0.04747, 0.04753, 0.04753, 0.04760, 0.04793, 0.04753, 0.04833, 0.03333, 0.03333, 0.03333,
+    ],
     window: [0.17750, 0.26682, 0.95125, 0.87239],
+    key_area: [0.16187, 0.23007, 0.96507, 0.94005],
     slot_mod_x: 0.04750,
     slot_pitch_x: 0.11125,
     slot_mod: [0.36427, 0.69141],
     slot_pitch: [0.36427, 0.69141],
+    fader_travel: [0.39861, 0.65290],
+    fader_cap: [0.03867, 0.13364],
     monitors: [
         [0.20250, 0.07309, 0.24167, 0.13573],
         [0.53917, 0.07309, 0.58000, 0.13573],
@@ -104,15 +130,23 @@ const WHITE: Geom = Geom {
     frame: [0.02831, 0.18815, 0.94118, 0.59831],
     img: [2720, 1536],
     hole_x: [
-        0.04961, 0.10898, 0.39414, 0.44961, 0.50391, 0.61445, 0.67617, 0.75469, 0.81094, 0.95117,
+        0.04908, 0.10838, 0.39432, 0.44911, 0.50389, 0.61513, 0.67642, 0.75504, 0.81175, 0.95267,
     ],
-    hole_y: 0.12078,
+    hole_y: [
+        0.12176, 0.12139, 0.12102, 0.12046, 0.12009, 0.11897, 0.11879, 0.11767, 0.11674, 0.11693,
+    ],
     hole_d: 0.02813,
+    disc_d: [
+        0.04336, 0.04303, 0.04316, 0.04243, 0.04204, 0.04682, 0.04715, 0.03320, 0.03320, 0.03320,
+    ],
     window: [0.17813, 0.26442, 0.95195, 0.90968],
+    key_area: [0.16330, 0.20867, 0.96655, 0.95745],
     slot_mod_x: 0.04805,
     slot_pitch_x: 0.11172,
     slot_mod: [0.36453, 0.67795],
     slot_pitch: [0.37541, 0.65071],
+    fader_travel: [0.40236, 0.65679],
+    fader_cap: [0.03852, 0.13371],
     monitors: [
         [0.20313, 0.07291, 0.24219, 0.13384],
         [0.53789, 0.07291, 0.57773, 0.13384],
@@ -168,10 +202,47 @@ pub fn image_rect(panel: Rect, body: MidiBody) -> Rect {
 pub fn hole_rects(panel: Rect, body: MidiBody) -> [Rect; 10] {
     let g = geom(body);
     let d = g.hole_d * panel.width();
-    g.hole_x.map(|x| {
-        let c = at(panel, x, g.hole_y);
+    std::array::from_fn(|i| {
+        let c = at(panel, g.hole_x[i], g.hole_y[i]);
         Rect::from_center_size(c, Vec2::splat(d))
     })
+}
+
+/// The ten glass discs in the `panel`: each centred on its hole, with the prototype's diameter (see
+/// [`Geom::disc_d`]) — the disc, not the socket square, is the button's rect.
+pub fn disc_rects(panel: Rect, body: MidiBody) -> [Rect; 10] {
+    let g = geom(body);
+    std::array::from_fn(|i| {
+        let c = at(panel, g.hole_x[i], g.hole_y[i]);
+        Rect::from_center_size(c, Vec2::splat(g.disc_d[i] * panel.width()))
+    })
+}
+
+/// The keys' area in the `panel` ([`Geom::key_area`]): the prototype's CALIB — larger than the window, the
+/// keys sliding under the bezel.
+pub fn key_rect(panel: Rect, body: MidiBody) -> Rect {
+    let g = geom(body);
+    let [x0, y0, x1, y1] = g.key_area;
+    Rect::from_min_max(at(panel, x0, y0), at(panel, x1, y1))
+}
+
+/// The faders' travel in the `panel`: the cap-centre heights, top and bottom, in points
+/// ([`Geom::fader_travel`]).
+pub fn fader_travel_y(panel: Rect, body: MidiBody) -> (f32, f32) {
+    let g = geom(body);
+    (
+        at(panel, 0.0, g.fader_travel[0]).y,
+        at(panel, 0.0, g.fader_travel[1]).y,
+    )
+}
+
+/// The fader cap's size in the `panel`, in points ([`Geom::fader_cap`]).
+pub fn fader_cap_size(panel: Rect, body: MidiBody) -> Vec2 {
+    let g = geom(body);
+    vec2(
+        g.fader_cap[0] * panel.width(),
+        g.fader_cap[1] * chassis_height(panel.width()),
+    )
 }
 
 /// The keyboard window in the `panel`: the keys, pads and sample row live here, and only here.
@@ -182,8 +253,9 @@ pub fn window_rect(panel: Rect, body: MidiBody) -> Rect {
 }
 
 /// The two fader slots in the `panel`, MOD then PITCH (left to right — the wheels' order): each is its groove (the
-/// label line sits 0.75 U over its top, which [`crate::ui::wheels`] splits off) — the groove is 3.8 % of the
-/// chassis wide, the measured slot channel, and runs its transparent length.
+/// groove is 3.8 % of the chassis wide, the measured slot channel, and runs its transparent length), plus a blank
+/// 0.75 U strip over its top where no label text is drawn — the fader takes the whole rect for input, and its cap
+/// travels [`fader_travel_y`], not the rect.
 pub fn slot_rects(panel: Rect, body: MidiBody, m: &Metrics) -> [Rect; 2] {
     let g = geom(body);
     let half = 0.019 * panel.width();
@@ -311,7 +383,27 @@ mod tests {
             // Holes across, in order, inside the chassis and on one line; the window inside it too.
             assert!(g.hole_x.windows(2).all(|w| w[0] < w[1]), "{body:?}");
             assert!(g.hole_x.iter().all(|&x| (0.0..1.0).contains(&x)), "{body:?}");
-            assert!((0.0..1.0).contains(&g.hole_y), "{body:?}");
+            assert!(g.hole_y.iter().all(|&y| (0.0..1.0).contains(&y)), "{body:?}");
+            // The pill three sit a little higher than the main seven (the prototype's measurement).
+            assert!(g.hole_y[7] < g.hole_y[0], "{body:?}");
+            // Every disc caps its hole (the prototype's ~1.55×), and the key area covers the window.
+            assert!(
+                g.disc_d.iter().all(|&d| d > g.hole_d),
+                "{body:?} discs cap their holes"
+            );
+            assert!(
+                g.key_area[0] < g.window[0]
+                    && g.key_area[1] < g.window[1]
+                    && g.key_area[2] > g.window[2]
+                    && g.key_area[3] > g.window[3],
+                "{body:?} key area covers the window"
+            );
+            // The fader travel sits inside the slots, its centre between top and bottom.
+            assert!(g.fader_travel[0] < g.fader_travel[1], "{body:?}");
+            assert!(
+                g.fader_travel[0] > g.slot_mod[0] && g.fader_travel[1] < g.slot_mod[1],
+                "{body:?} travel inside the slots"
+            );
             assert!(g.window[0] < g.window[2] && g.window[1] < g.window[3], "{body:?}");
             assert!(
                 g.window.iter().all(|&v| (0.0..1.0).contains(&v)),
@@ -323,11 +415,11 @@ mod tests {
             assert!(g.slot_pitch[0] < g.slot_pitch[1] && g.slot_mod[0] < g.slot_mod[1], "{body:?}");
             for r in g.monitors {
                 assert!(r[0] < r[2] && r[1] < r[3], "{body:?}");
-                assert!((r[1] - g.hole_y).abs() < 0.05, "{body:?}");
+                assert!((r[1] - g.hole_y[0]).abs() < 0.05, "{body:?}");
             }
             // The two bodies agree within 0.2 % on every hole: one layout fits both.
             assert!(
-                (g.hole_x[0] - 0.05).abs() < 0.002 && (g.hole_y - 0.1207).abs() < 0.001,
+                (g.hole_x[0] - 0.05).abs() < 0.002 && (g.hole_y[0] - 0.1207).abs() < 0.002,
                 "{body:?}"
             );
         }
@@ -346,7 +438,7 @@ mod tests {
             let g = geom(body);
             let hole = |i: usize| {
                 let x = (g.hole_x[i] * g.frame[2] + g.frame[0]) * size[0] as f32;
-                let y = (g.hole_y * g.frame[3] + g.frame[1]) * size[1] as f32;
+                let y = (g.hole_y[i] * g.frame[3] + g.frame[1]) * size[1] as f32;
                 image.pixels[(y as usize) * size[0] + (x as usize)]
             };
             assert_eq!(hole(0).a(), 0, "{body:?} hole 0 transparent");

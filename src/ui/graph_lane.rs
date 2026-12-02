@@ -64,11 +64,12 @@ const TAP_SNAP: f32 = 0.002;
 const GAP_PX: f32 = 4.0;
 /// The tab: its size and its top corners' radius, in U; its icon's scale; how far its bottom hangs below the lane's
 /// top, and its shadow spreads past its sides and top, in device pixels. A tap is no long press
-/// ([`gesture::is_long`]).
-const TAB_W: f32 = 1.7;
-const TAB_H: f32 = 1.25;
+/// ([`gesture::is_long`]). The size and icon scale are `pub(crate)`: the piano roll's GENERATE tab beside it
+/// ([`crate::ui::piano_roll`]) is the same size and style.
+pub(crate) const TAB_W: f32 = 1.7;
+pub(crate) const TAB_H: f32 = 1.25;
 const TAB_R: f32 = 0.4;
-const TAB_ICON: f32 = 0.9;
+pub(crate) const TAB_ICON: f32 = 0.9;
 const TAB_DROP_PX: f32 = 2.0;
 const SHADOW_PX: f32 = 2.0;
 /// The press growth of the editors' handles, in device pixels, and the time it takes.
@@ -369,6 +370,7 @@ impl GraphLane {
     /// drag that leaves the calm zone sideways moves the tab along the editor and leaves the split (and the lane) as it
     /// was; a drag that leaves it down or up sets f = (editor bottom − finger y)/H at once, clamped to 0…0.7, closing
     /// the lane below min(2.5 U/H, 0.5) and otherwise remembering it. Draw it after the grid and the lane.
+    /// Returns the tab's rect, so the piano roll can put its GENERATE tab beside it.
     pub fn tab_below(
         &mut self,
         ui: &mut Ui,
@@ -377,7 +379,7 @@ impl GraphLane {
         (editor, y): (Rect, f32),
         (x, shift): (f32, &mut f32),
         ink: Color32,
-    ) {
+    ) -> Rect {
         let m = cx.m;
         let px = 1.0 / m.ppp();
         let area = editor.with_min_y(y);
@@ -473,39 +475,62 @@ impl GraphLane {
 
         // A black shadow 2 px wider on the sides and top, a 1 px `text` rim over the `background` fill (× 1.25 under
         // the mouse), the icon: a bar chart closed, a down chevron open.
-        let colors = &cx.theme.colors;
-        let painter = ui.painter_at(area);
-        let round = |r: f32| {
-            let r = r.round().clamp(0.0, 255.0) as u8;
-            CornerRadius {
-                nw: r,
-                ne: r,
-                sw: 0,
-                se: 0,
-            }
-        };
-        let r = m.u(TAB_R);
-        let s = SHADOW_PX * px;
-        let shadow = Rect::from_min_max(tab.min - vec2(s, s), pos2(tab.right() + s, tab.bottom()));
-        painter.rect_filled(shadow, round(r + s), Color32::from_black_alpha(102));
-        let gain = if response.hovered() { 1.25 } else { 1.0 };
-        let c = colors.background;
-        let fill = Rgba {
-            r: c.r * gain,
-            g: c.g * gain,
-            b: c.b * gain,
-            ..c
-        };
-        painter.rect_filled(tab, round(r), fill.to_color32());
-        let rim = colors.text.to_color32().gamma_multiply(0.28);
-        painter.rect_stroke(tab, round(r), Stroke::new(px, rim), StrokeKind::Inside);
         let icon = if self.open {
             IconId::ChevronDown
         } else {
             IconId::GraphLane
         };
-        draw_icon(&painter, tab, icon, ink, TAB_ICON, m);
+        paint_tab(
+            &ui.painter_at(area),
+            tab,
+            icon,
+            ink,
+            response.hovered(),
+            cx,
+        );
+        tab
     }
+}
+
+/// A tab like the graph lane's ([`GraphLane::tab_below`]), at `tab` on `painter`: a black shadow 2 px wider on the
+/// sides and top, a 1 px `text` rim over the `background` fill (× 1.25 under the mouse), and `icon` in `ink` —
+/// the graph tab itself, and the piano roll's GENERATE tab beside it.
+pub(crate) fn paint_tab(
+    painter: &Painter,
+    tab: Rect,
+    icon: IconId,
+    ink: Color32,
+    hovered: bool,
+    cx: &UiCtx,
+) {
+    let m = cx.m;
+    let px = 1.0 / m.ppp();
+    let colors = &cx.theme.colors;
+    let round = |r: f32| {
+        let r = r.round().clamp(0.0, 255.0) as u8;
+        CornerRadius {
+            nw: r,
+            ne: r,
+            sw: 0,
+            se: 0,
+        }
+    };
+    let r = m.u(TAB_R);
+    let s = SHADOW_PX * px;
+    let shadow = Rect::from_min_max(tab.min - vec2(s, s), pos2(tab.right() + s, tab.bottom()));
+    painter.rect_filled(shadow, round(r + s), Color32::from_black_alpha(102));
+    let gain = if hovered { 1.25 } else { 1.0 };
+    let c = colors.background;
+    let fill = Rgba {
+        r: c.r * gain,
+        g: c.g * gain,
+        b: c.b * gain,
+        ..c
+    };
+    painter.rect_filled(tab, round(r), fill.to_color32());
+    let rim = colors.text.to_color32().gamma_multiply(0.28);
+    painter.rect_stroke(tab, round(r), Stroke::new(px, rim), StrokeKind::Inside);
+    draw_icon(painter, tab, icon, ink, TAB_ICON, m);
 }
 
 /// An editor handle's growth `held` seconds into a press, in device pixels (the audio editor's stretch handle, the
@@ -906,7 +931,7 @@ mod tests {
                 (AREA, AREA.top()),
                 (24.0, shift),
                 Color32::WHITE,
-            )
+            );
         }
     }
 
