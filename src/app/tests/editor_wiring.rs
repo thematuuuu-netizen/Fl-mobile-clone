@@ -3439,10 +3439,9 @@ mod samples {
                 ["My Recordings", "Take"]
             );
             // The hex pad shows the folder (shrunk to fit its 1.5 r text box) over the file name; the slot's folder is
-            // The file's real one. "My Recordings" is too long for the box even shrunk, so the shrink falls back
-            // to truncating it.
+            // the file's real one. With the bundled OpenSans font "My Recordings" fits whole in the box.
             let pads = rig.texts_in(pads_area());
-            assert!(pads.contains(&"My Re...ings".to_owned()), "{pads:?}");
+            assert!(pads.contains(&"My Recordings".to_owned()), "{pads:?}");
             assert_eq!(pads.iter().filter(|t| *t == "Take").count(), 1);
             assert_eq!(rig.kit().slots[4].folder, "My Recordings");
             assert_eq!(rig.kit().slots[4].file.custom_pad_name, "");

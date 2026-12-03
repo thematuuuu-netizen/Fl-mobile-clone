@@ -1641,13 +1641,14 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
     // D, Minor Natural (id 10): the untouched default is `Minor`, while KEYB still holds the new song's Major JSON.
     (rig.app.song.key_root, rig.app.song.key_scale) = (2, 10);
     rig.toggle_strip(5.0);
-    // The ChordSet box shows the set's name, shrunk to its cell: "Default: Minor" does not fit whole, so the
-    // painted text is its truncated form.
+    // The ChordSet box shows the set's name: with the bundled OpenSans font "Default: Minor" fits whole in
+    // its cell, so the painted text is the full name (with egui's wider built-in font it would truncate to
+    // "Defa...nor" — that is only the no-font fallback, not the app).
     assert_eq!(
         rig.app.slots.keyboard_settings.chords.set_label,
         "Default: Minor"
     );
-    assert!(rig.painted("Defa...nor"), "{:?}", rig.texts());
+    assert!(rig.painted("Default: Minor"), "{:?}", rig.texts());
     rig.chord_set_item("Save");
     // Saved at once, before the dialog's answer.
     assert_eq!(
@@ -1679,10 +1680,11 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
         "Custom Chord Set"
     );
     rig.frame(vec![]);
-    // The ChordSet box shows it, shrunk to its cell (in the app font the name fits whole).
+    // The ChordSet box shows it, shrunk to its cell: "Custom Chord Set" is too long, so with the bundled font
+    // it middle-truncates to "Custom ...d Set".
     let label = &rig.app.slots.keyboard_settings.chords.set_label;
     assert_eq!(label, "Custom Chord Set");
-    assert!(rig.painted("Cust... Set"), "{:?}", rig.texts());
+    assert!(rig.painted("Custom ...d Set"), "{:?}", rig.texts());
 }
 
 // ---- CK: the keyboard kind is a setting (`keyboardKind`) ----
@@ -2033,14 +2035,14 @@ fn the_settings_strips_reset_closes_the_chord_editor_and_resets_the_chord_contro
     );
     rig.frame(vec![]);
     assert!(!rig.painted("Maj7"));
-    // Back to `Chords`: the strip shows the defaults. The set's name is truncated in its cell, as before.
+    // Back to `Chords`: the strip shows the defaults. The set's name fits whole in its cell with the bundled font.
     rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
     rig.frame(vec![]);
     assert_eq!(
         rig.app.slots.keyboard_settings.chords.set_label,
         "Default: Major"
     );
-    assert!(rig.painted("Defa...ajor"), "{:?}", rig.texts());
+    assert!(rig.painted("Default: Major"), "{:?}", rig.texts());
 }
 
 impl Rig {

@@ -1213,12 +1213,11 @@ mod tests {
         // Chords: no two-rows icon, and ChordSet, Octave, Velocity, Timing and Hold.
         let rig = Rig::with(true, KeyboardMode::Chords);
         let l = rig.layout();
-        // The set's name is shrunk into its narrow cell and middle-truncated there: "Default: Major" shows as
-        // "Defa...ajor" (head 4, "...", tail 4).
+        // The set's name fits whole in its narrow cell with the bundled OpenSans font: "Default: Major".
         for label in [
             "Keyboard",
             "ChordSet",
-            "Defa...ajor",
+            "Default: Major",
             "Octave",
             "Velocity",
             "Timing",

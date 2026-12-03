@@ -41,3 +41,31 @@ the correct implementation of the documented rule.
 visibility is decided, not only where it is displayed. If a state is
 unreachable through the UI, the test should assert the reachable
 behaviour, not the unreachable one.
+
+---
+
+### CI #24: 4 lib tests fail only on CI — the bundled font was missing locally — 2026-12-03
+
+**Error:** CI run #24 failed `cargo test --workspace` with 4 lib-test failures
+(`chordset_save_…`, `the_settings_strips_reset_…`, `the_add_drum_button_…`,
+`the_strip_shows_its_parts_…`); all 4 passed locally, individually, together,
+and in the full local lib run (4527 passed, 0 failed).
+**Cause:** `build.rs` sets the `has_app_font` cfg only when
+`assets/fonts/OpenSans_SemiCondensed-SemiBold.ttf` exists at build time. The
+sparse local clone did NOT include `assets/fonts`, so local builds used egui's
+wider built-in font — and the earlier fix pass wrote test expectations against
+THAT font's truncation ("Defa...nor", "Defa...ajor", "My Re...ings",
+"Cust... Set"). CI checks out the full repo, so it uses the bundled OpenSans
+SemiCondensed SemiBold font (narrower): "Default: Minor" and "Default: Major"
+fit whole, "My Recordings" fits whole, and "Custom Chord Set" truncates to
+"Custom ...d Set" instead of "Cust... Set".
+**Fix:** (1) Added `assets/fonts` to the sparse checkout so local builds use
+the same font as CI. (2) Updated the 4 tests' expectations to the bundled-font
+behaviour: full "Default: Minor" / "Default: Major" / "My Recordings", and
+"Custom ...d Set" for the saved set. No production code changed — the app was
+correct; only the expectations were font-wrong.
+**Lesson:** A test that asserts painted text asserts the FONT. Any local clone
+used to write or verify such tests MUST include `assets/fonts`, or the
+expectations will be written against the wrong font and fail on CI. Never
+trust a local test pass for text-truncation expectations until the clone's
+font matches CI's (full checkout).
