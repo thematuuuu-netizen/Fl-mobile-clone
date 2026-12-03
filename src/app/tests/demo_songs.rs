@@ -74,9 +74,19 @@ fn a_first_run_that_fails_tries_again_at_the_next_start() {
     assert!(rig.app.files.library.exists(&demo_file().0));
 }
 
-/// The main menu's tab button `index` (SONGS 0, SETTINGS 2).
-fn tab(index: usize) -> egui::Id {
-    egui::Id::new("main_menu").with(("tab", index))
+/// Clicks the main menu's tab `index` (SONGS 0, SETTINGS 2) on its segmented control: one response for the whole
+/// control, its segments equal across it.
+fn click_tab(rig: &mut Rig, index: usize) {
+    let control = rig
+        .ctx
+        .read_response(egui::Id::new("main_menu").with("segmented"))
+        .expect("the segmented control was drawn")
+        .rect;
+    let seg_w = control.width() / crate::ui::main_menu::Tab::ALL.len() as f32;
+    rig.click(pos2(
+        control.left() + (index as f32 + 0.5) * seg_w,
+        control.center().y,
+    ));
 }
 
 /// The `Restoring demo songs...` loading screen is up.
@@ -91,7 +101,7 @@ fn busy(rig: &Rig) -> bool {
 /// there), below the screen's end until the tab is scrolled to its end.
 fn tap_restore(rig: &mut Rig) {
     match (rig.overlays().iter()).any(|o| matches!(o, Overlay::MainMenu(_))) {
-        true => rig.click_id(tab(2)),
+        true => click_tab(rig, 2),
         false => rig.open_menu(MenuTab::Settings),
     }
     rig.wheel(pos2(900.0, 300.0), -5000.0);
@@ -200,7 +210,7 @@ fn songs_lists_demo_songs_after_a_restore_from_settings() {
     rig.open_menu(MenuTab::Songs);
     assert!(!rig.texts().contains(&DEMO_FOLDER.to_owned()));
     restore(&mut rig);
-    rig.click_id(tab(0));
+    click_tab(&mut rig, 0);
     rig.frame(vec![]);
     assert!(rig.texts().contains(&DEMO_FOLDER.to_owned()));
 }

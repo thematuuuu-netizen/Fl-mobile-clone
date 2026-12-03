@@ -787,12 +787,19 @@ mod tests {
         );
     }
 
-    /// The settings strip of the 1170 × 540 screen at U = 32, open in the default 5 U panel, floating over the
-    /// window's top.
+    /// The settings strip of the 1170 × 540 screen at U = 32, floating over the window's top. The panel is raised
+    /// so the strip fits inside it, as the app does when the strip opens (`app/panel.rs`): at the default 5 U panel
+    /// the strip hangs below the screen, and its lower chevrons take no input.
     fn panel() -> Rect {
         let m = metrics();
-        Regions::new(SCREEN, &m)
-            .with_strip(STRIP_H, crate::ui::midi_body::MidiBody::Black, &m)
+        let body = crate::ui::midi_body::MidiBody::Black;
+        let window_top = {
+            let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(SCREEN.width(), SCREEN.height()));
+            crate::ui::midi_body::window_rect(full, body).top()
+        };
+        let panel_h = panel_target((window_top + m.u(STRIP_H)) / m.u(1.0), SCREEN, &m);
+        Regions::sized(SCREEN, panel_h, &m)
+            .with_strip(STRIP_H, body, &m)
             .strip
     }
 
@@ -1206,10 +1213,12 @@ mod tests {
         // Chords: no two-rows icon, and ChordSet, Octave, Velocity, Timing and Hold.
         let rig = Rig::with(true, KeyboardMode::Chords);
         let l = rig.layout();
+        // The set's name is shrunk into its narrow cell and middle-truncated there: "Default: Major" shows as
+        // "Defa...ajor" (head 4, "...", tail 4).
         for label in [
             "Keyboard",
             "ChordSet",
-            "Default: Major",
+            "Defa...ajor",
             "Octave",
             "Velocity",
             "Timing",
@@ -1218,7 +1227,8 @@ mod tests {
             assert!(rig.painted(label), "{label} in Chords");
         }
         assert!(!rig.disc(l.two_rows));
-        assert!(l.chord_set.left() > l.key_width.right() && l.hold.x > l.timing.right());
+        // The cells tile the strip with no gap: ChordSet starts where Key Width ends.
+        assert!(l.chord_set.left() >= l.key_width.right() && l.hold.x > l.timing.right());
         // Strum: no Timing and no Hold.
         let rig = Rig::with(true, KeyboardMode::Strum);
         assert!(rig.painted("ChordSet") && rig.painted("Velocity"));

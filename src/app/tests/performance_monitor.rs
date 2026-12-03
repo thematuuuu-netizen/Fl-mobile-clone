@@ -16,7 +16,7 @@ impl Rig {
     }
 
     /// Frames for the keyboard panel to slide to its place, where the transport bar's readout is; the centre of the
-    /// CPU/RAM slot there (one b = 1.75 U slot left of ↘'s, at the bar's right edge).
+    /// CPU/RAM slot there (the chassis' right monitor pill, 88.0 % across the panel, at the bar's right edge).
     fn settle(&mut self) -> Pos2 {
         for _ in 0..40 {
             self.frame(vec![]);
@@ -28,7 +28,9 @@ impl Rig {
             .expect("the readout")
             .rect
             .center();
-        assert!((at.x - (1170.0 - 1.5 * 1.75 * U)).abs() < 0.01, "{at:?}");
+        // The pill's centre x: its chassis fractions (0.84958 + 0.91250) / 2 of the 1170-point panel.
+        let pill_x = (0.84958 + 0.91250) / 2.0 * 1170.0;
+        assert!((at.x - pill_x).abs() < 0.01, "{at:?}");
         at
     }
 

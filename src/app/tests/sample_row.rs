@@ -25,6 +25,16 @@ fn audio_rig() -> Rig {
     rig
 }
 
+/// The panel the row needs: at the default 5 U the row sits below the screen (593..657), so its controls
+/// take no input; a 9 U panel puts the whole row on screen (464.9..528.9). The panel takes a few frames to
+/// grow (half the gap a frame).
+fn raise_panel(rig: &mut Rig) {
+    rig.app.settings.preferred_kbd_size = 9.0;
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+}
+
 const KEY: ClipKey = ClipKey {
     channel: 1,
     lane: 0,
@@ -72,6 +82,7 @@ fn the_row_replaces_the_keyboard_while_an_audio_clip_is_current() {
 #[test]
 fn a_toggle_is_one_undo_step_and_one_rebuild() {
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     assert_eq!(rig.clip_slot(), None);
     rig.click_id(id(Ctl::Rev));
     assert_eq!(rig.clip_slot().map(|s| s.file.reverse), Some(true));
@@ -87,6 +98,7 @@ fn a_toggle_is_one_undo_step_and_one_rebuild() {
 #[test]
 fn a_slider_drag_writes_as_it_goes_and_its_release_is_one_undo_step_and_one_rebuild() {
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     // A quarter of a slider's range: the thumb follows the pointer along the track, 1 U shorter than the control.
     let quarter = |rig: &Rig, ctl| {
         let rect = rig.ctx.read_response(id(ctl)).unwrap().rect;
@@ -144,6 +156,7 @@ fn wav_with_tempo(tempo: f32) -> Vec<u8> {
 #[test]
 fn the_icon_opens_the_picker_for_the_clips_slot_and_a_file_with_a_tempo_turns_sync_on() {
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     let path = Path::new("My Samples/Loop 90.wav");
     (rig.app.files).keep_user_file(path, wav_with_tempo(90.0));
     rig.click_id(id(Ctl::Pick));
@@ -185,6 +198,7 @@ fn a_clip_sample_decodes_and_renders_its_sync_on_the_worker_and_the_last_pick_la
     // The pick decodes on the worker, which reads its tempo and renders the SYNC stretch the slot will play; the slot
     // takes the last pick once it lands, and the build that follows decodes and renders nothing.
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     let files = [("Loop 90", 90.0), ("Loop 100", 100.0)];
     for (name, tempo) in files {
         let path = format!("My Samples/{name}.wav");
@@ -236,6 +250,7 @@ fn a_clip_sample_decodes_and_renders_its_sync_on_the_worker_and_the_last_pick_la
 #[test]
 fn the_picker_follows_its_clips_channel_and_closes_when_the_clip_goes() {
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     rig.click_id(id(Ctl::Pick));
     // A channel inserted above moves the clip to channel 2.
     rig.app
@@ -264,6 +279,7 @@ fn the_picker_follows_its_clips_track_when_a_track_above_goes_and_comes_back() {
     rig.app.navigate(Nav::EditClip(on(1)));
     rig.slide_split();
     rig.frame(vec![]);
+    raise_panel(&mut rig);
     rig.click_id(id(Ctl::Pick));
     assert_eq!(rig.overlays(), [Overlay::ClipSamplePicker(on(1))]);
     // The empty track above goes: the clip moves up to track 0.
@@ -281,6 +297,7 @@ fn the_picker_follows_its_clips_track_when_a_track_above_goes_and_comes_back() {
 fn the_icons_sample_pick_is_a_change() {
     // For data safety, unlike the pad icon's, the clip's sample pick sets the song-changed flag.
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     (rig.app.files).keep_user_file(Path::new("My Samples/Loop 90.wav"), wav_with_tempo(90.0));
     rig.app.files.saved();
     rig.click_id(id(Ctl::Pick));
@@ -296,6 +313,7 @@ fn a_slider_drag_whose_row_goes_is_a_change_and_ends_at_the_lift() {
     // A slider's ongoing moves set the song-changed flag; a drag whose row goes before its release
     // (another track current) ends at the pointer's lift as its release would: one undo step, which the engine gets.
     let mut rig = audio_rig();
+    raise_panel(&mut rig);
     rig.app.files.saved();
     let steps = rig.app.history.steps();
     let level = |rig: &Rig| rig.clip_slot().map(|s| s.params[0]);

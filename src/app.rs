@@ -3043,30 +3043,34 @@ mod tests {
     const PANEL_TOP: f32 = 540.0 - PANEL_H * U;
     const BAR_Y: f32 = PANEL_TOP + TRANSPORT_H * U / 2.0;
     const KEYS_TOP: f32 = PANEL_TOP + TRANSPORT_H * U;
-    /// The body's window at the default panel (the black body, 1170 points wide): its top, 492.1, and its height,
+    /// The body's window at the default panel (the black body, 1170 points wide): its top, 492.09314, and its height,
     /// 254.4 — the keys run from there to below the screen, so only the top 48 points are on screen. The window is
     /// 905.3 points wide, so a white key is 47.6 points and middle C is centred at 660.3.
-    const WINDOW_TOP: f32 = 492.1;
-    /// E4 and F4, low on their white keys in the window: E4 five white keys left of middle C, F4 four. Low on the
-    /// key, 40 points below the window's top: velocity 20 (MIDI) — the keys run below the screen, so a harder press
-    /// is not reachable on screen at the default panel.
-    const LOW: f32 = WINDOW_TOP + 40.0;
-    const E4: Pos2 = pos2(422.1, LOW);
-    const F4: Pos2 = pos2(469.7, LOW);
+    const WINDOW_TOP: f32 = 492.09314;
+    /// The keys' area at the default panel (the black body's CALIB, 1170 points wide): its top, 476.7, and its height,
+    /// 298.2. The keys live here, not in the window — the rig's fixtures reset the view to MIDI 48 at the left edge
+    /// (`KeyView::default`, left 28) and the auto key width fits 19 white keys across the area (939.7 / 19 = 49.5
+    /// points a key), so E4 (MIDI 52, white key 30, two and a half keys right of the left edge) is at 313.1 and F4
+    /// (MIDI 53, white key 31) at 362.5. Low on the key, 47 points below the area's top: velocity 20 (MIDI) — the
+    /// keys run below the screen, so a harder press is not reachable on screen at the default panel.
+    const LOW: f32 = 523.7;
+    const E4: Pos2 = pos2(313.1, LOW);
+    const F4: Pos2 = pos2(362.5, LOW);
     /// The chord keyboard's top cell of strip 0 at the default 5 U panel: strip 0's centre (264.3) and the top
     /// cell's centre (the window's top + 18).
     const CHORD_CELL: Pos2 = pos2(264.3, WINDOW_TOP + 18.0);
     /// In the transport bar, between its left buttons and REC: a click there only starts the audio, held past a tap
     /// ([`Rig::click`]; a tap there toggles the panel). (The ruler is no place for it: a tap there sets the playhead.)
     const OUTSIDE: Pos2 = pos2(300.0, BAR_Y);
-    /// The holes' centre line at the default panel (the black body): the holes are 34.1 points across, centred at
-    /// 430.7. The play button and the REV button are the PLAY and REWIND holes.
-    const HOLE_Y: f32 = 430.7;
-    const PLAY: Pos2 = pos2(591.8, HOLE_Y);
-    const REV: Pos2 = pos2(526.5, HOLE_Y);
+    /// The holes' centres at the default panel (the black body, from `midi_body::hole_rects`): PLAY 592.4061,
+    /// 430.49274 and REWIND 526.8861, 430.72382. The holes do not share one centre line — their y's run
+    /// 429.0..430.9 — so each button takes its own centre.
+    const PLAY: Pos2 = pos2(592.4061, 430.49274);
+    const REV: Pos2 = pos2(526.8861, 430.72382);
 
     /// The centre of drum pad `index` in the window, where a current Drums channel has its pads (in their rect,
-    /// 0.35 U under the window's top).
+    /// 0.35 U under the window's top), clamped into the screen: on the default 5 U panel only the first row's top
+    /// sliver shows (the centres are below 540), and a press on that sliver still plays the pad.
     fn pad_centre(index: usize) -> Pos2 {
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
         let r = Regions::new(
@@ -3074,7 +3078,8 @@ mod tests {
             &m,
         );
         let area = crate::ui::keyboard_settings::pads_rect(r.window, &m);
-        crate::ui::drums::pad_grid(area, 1170.0, U).centres[index]
+        let at = crate::ui::drums::pad_grid(area, 1170.0, U).centres[index];
+        pos2(at.x, at.y.min(540.0 - 10.0))
     }
 
     #[test]
@@ -3670,14 +3675,25 @@ mod tests {
             force: None,
         };
         use egui::TouchPhase::{End, Move, Start};
-        // G4 half way down: velocity 0.5 (MIDI 64).
-        let g4 = pos2(9.0 * U, (KEYS_TOP + 540.0) / 2.0);
-        rig.frame(vec![touch(1, Start, E4)]);
+        // G4 (MIDI 55, white key 32) half way down: velocity 0.5 (MIDI 64). The 8 U panel below puts
+        // half the keys' depth on screen (the area runs 380.7..679.0 there, so half depth is y 529.9).
+        let g4 = pos2(412.0, 529.9);
+        // An 8 U panel, so half the keys' depth is on screen: at the default 5 U panel the keys' area
+        // runs 476.7..774.9 and half way down (625.8) is below the screen, where no touch lands (the
+        // piano's interact rect is clipped to the screen). At 8 U the area runs 380.7..679.0, so
+        // velocity 20 is at y 427.7. The keys' x places do not move with the panel's height.
+        rig.app.settings.preferred_kbd_size = 8.0;
+        for _ in 0..10 {
+            rig.frame(vec![]);
+        }
+        let e4 = pos2(313.1, 427.7);
+        let f4 = pos2(362.5, 427.7);
+        rig.frame(vec![touch(1, Start, e4)]);
         rig.frame(vec![touch(2, Start, g4)]);
         // The first finger slides onto F4: E4 stops, F4 sounds at E4's velocity; G4 sounds on.
-        rig.frame(vec![touch(1, Move, F4)]);
+        rig.frame(vec![touch(1, Move, f4)]);
         rig.frame(vec![touch(2, End, g4)]);
-        rig.frame(vec![touch(1, End, F4)]);
+        rig.frame(vec![touch(1, End, f4)]);
         assert_eq!(
             rig.take(),
             [
@@ -3923,12 +3939,13 @@ mod tests {
     }
 
     /// Transport button centres: mixer, keyboard settings, CTRL and close.
-    /// Centres of the transport buttons' holes (the black body): Mixer 58.5, keyboard settings 127.2, CONTROL
-    /// 721.0, close 1113.5 — all on the holes' centre line, 430.7.
-    const MIXER: Pos2 = pos2(58.5, HOLE_Y);
-    const KEYBOARD_SETTINGS: Pos2 = pos2(127.2, HOLE_Y);
-    const CTRL: Pos2 = pos2(721.0, HOLE_Y);
-    const CLOSE: Pos2 = pos2(1113.5, HOLE_Y);
+    /// Centres of the transport buttons' holes (the black body, from `midi_body::hole_rects`): Mixer 57.329998,
+    /// 430.87924, keyboard settings 126.67589, 430.87924, CONTROL 721.656, 430.6482, close 1114.1559,
+    /// 429.1652.
+    const MIXER: Pos2 = pos2(57.329998, 430.87924);
+    const KEYBOARD_SETTINGS: Pos2 = pos2(126.67589, 430.87924);
+    const CTRL: Pos2 = pos2(721.656, 430.6482);
+    const CLOSE: Pos2 = pos2(1114.1559, 429.1652);
     /// Inside the logo quarter-disc in the top-right corner, and the rack tab on the right edge (centred on the
     /// track rows, from the 1.5 U ruler to the panel).
     const LOGO: Pos2 = pos2(1150.0, 20.0);
@@ -3985,7 +4002,15 @@ mod tests {
         rig.click(LOGO);
         assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Songs)]);
         rig.frame(vec![]);
-        rig.click_id(egui::Id::new("main_menu").with(("tab", 2_usize)));
+        // The tabs are one segmented control (piece 1e): click the SETTINGS segment, the third quarter of
+        // its rect.
+        let control = rig
+            .ctx
+            .read_response(egui::Id::new("main_menu").with("segmented"))
+            .expect("segmented control drawn")
+            .rect;
+        let seg_w = control.width() / 4.0;
+        rig.click(pos2(control.left() + 2.5 * seg_w, control.center().y));
         assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Settings)]);
         rig.click_id(egui::Id::new("main_menu").with("close"));
         assert_eq!(rig.overlays(), []);
@@ -4000,23 +4025,42 @@ mod tests {
         assert_eq!(rig.app.nav.view, View::Playlist);
         rig.click(KEYBOARD_SETTINGS);
         assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
-        rig.click(CTRL);
+        // The strip raises the panel, so the discs move with it: let the panel settle, then click the discs
+        // where they are now (the default-panel positions miss them once the panel is taller).
+        let mut prev = egui::Rect::NOTHING;
+        for _ in 0..30 {
+            rig.frame(vec![]);
+            let cur = rig
+                .ctx
+                .read_response(egui::Id::new(("transport", "keyboard_settings")))
+                .map(|r| r.rect)
+                .unwrap_or(egui::Rect::NOTHING);
+            if cur != egui::Rect::NOTHING
+                && (cur.min - prev.min).length() < 0.01
+                && (cur.max - prev.max).length() < 0.01
+            {
+                break;
+            }
+            prev = cur;
+        }
+        rig.click_id(egui::Id::new(("transport", "CONTROL")));
         assert_eq!(
             rig.overlays(),
             [Overlay::KeyboardSettings, Overlay::CtrlMenu]
         );
-        // The CTRL menu is a modal popup, shown from its second frame (egui sizes it first): a tap on CTRL
-        // closes it through its backdrop, which goes with the repaint the closing asks for.
+        // The CTRL menu is a modal popup, shown from its second frame (egui sizes it first): a tap outside it
+        // closes it through its backdrop, which goes with the repaint the closing asks for. (A tap on CTRL
+        // itself lands on the popup, not the backdrop, so it does not close it.)
         rig.frame(vec![]);
-        rig.click(CTRL);
+        rig.click(E4);
         rig.frame(vec![]);
-        rig.click(KEYBOARD_SETTINGS);
+        rig.click_id(egui::Id::new(("transport", "keyboard_settings")));
         assert_eq!(rig.overlays(), []);
         // Switching the view closes the overlays; the close X hides the panel and keeps the mixer.
-        rig.click(KEYBOARD_SETTINGS);
-        rig.click(MIXER);
+        rig.click_id(egui::Id::new(("transport", "keyboard_settings")));
+        rig.click_id(egui::Id::new(("transport", "mixer")));
         assert_eq!((rig.app.nav.view, rig.overlays()), (View::Mixer, vec![]));
-        rig.click(CLOSE);
+        rig.click_id(egui::Id::new(("transport", "hide")));
         assert_eq!(rig.app.nav.view, View::Mixer);
         assert!(rig.app.main_screen.panel_hidden);
     }
@@ -4227,7 +4271,31 @@ mod tests {
         rig.app.navigate(Nav::Open(Overlay::Rack(1)));
         rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
         rig.frame(vec![]);
-        rig.click(CLOSE);
+        // The strip raises the panel, so the close disc moves with it: let the panel settle, then click the
+        // disc where it is now (the default-panel position misses it once the panel is taller).
+        let mut prev = egui::Rect::NOTHING;
+        for _ in 0..30 {
+            rig.frame(vec![]);
+            let cur = rig
+                .ctx
+                .read_response(egui::Id::new(("transport", "hide")))
+                .map(|r| r.rect)
+                .unwrap_or(egui::Rect::NOTHING);
+            if cur != egui::Rect::NOTHING
+                && (cur.min - prev.min).length() < 0.01
+                && (cur.max - prev.max).length() < 0.01
+            {
+                break;
+            }
+            prev = cur;
+        }
+        let close = rig
+            .ctx
+            .read_response(egui::Id::new(("transport", "hide")))
+            .unwrap()
+            .rect
+            .center();
+        rig.click(close);
         assert!(rig.app.main_screen.panel_hidden);
         let overlays = vec![Overlay::Rack(1), Overlay::KeyboardSettings];
         assert_eq!(
@@ -6063,11 +6131,6 @@ mod tests {
     fn dial(quarter: usize) -> Pos2 {
         TEMPO_DIAL + [vec2(U, 0.0), vec2(0.0, U), vec2(-U, 0.0), vec2(0.0, -U)][quarter % 4]
     }
-    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; six
-    /// 5 U cells from x 105): the key spinner's `v` and the scale spinner's `^`.
-    const KEY_DOWN: Pos2 = pos2(345.0, KEYS_TOP + 79.0);
-    const SCALE_UP: Pos2 = pos2(505.0, KEYS_TOP + 33.0);
-
     /// Ctrl/Cmd+Z with `extra` held.
     fn z(extra: egui::Modifiers) -> Vec<egui::Event> {
         key_tap(egui::Key::Z, egui::Modifiers::COMMAND | extra)
@@ -6140,7 +6203,9 @@ mod tests {
     fn a_tempo_drag_is_one_edit_rebuilt_once_and_undone_at_once() {
         let mut rig = Rig::with_synth();
         rig.frame(vec![]);
-        assert!(rig.painted("120"));
+        // The transport's monitors stay blank (the BPM value lives in the tempo dialog now), so the
+        // starting tempo is the song's.
+        assert_eq!(rig.app.song.tempo_bpm, 120.0);
         rig.click(BPM);
         assert_eq!(rig.overlays(), [Overlay::TempoEditor]);
         rig.frame(vec![]);
@@ -6161,7 +6226,7 @@ mod tests {
         rig.release(dial(4));
         assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
         rig.frame(vec![]);
-        assert!(rig.painted("121"), "the transport shows the new tempo");
+        assert!(rig.painted("121.0"), "the tempo dialog shows the new tempo");
         // The dialog is modal: undo waits until it closes (the BPM button under it is swallowed too).
         rig.frame(z(egui::Modifiers::NONE));
         assert!((rig.app.song.tempo_bpm - 121.0).abs() < 1e-9);
@@ -6266,36 +6331,51 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_window_takes_two_transport_rows_and_keeps_every_button() {
+    fn a_narrow_window_keeps_one_transport_row_and_keeps_every_button() {
         let mut rig = Rig::with_synth();
         rig.app.song.channels[1].lanes[0].add_clip(0, 4.0);
         rig.edit(1);
-        // At 100 % the 1170-point window is 36.6 U wide: one row. At 150 % it is 24.4 U, under the 27.25 U the right
-        // group needs with the meters: two rows, the right group under the centre one.
-        for (scale, rows) in [(1.0, 1), (1.5, 2)] {
+        // The ten discs sit on the body's single row at every scale: piece 1d put the buttons on
+        // the chassis's holes, so there is no wrapping — the old grouped bar that wrapped its right
+        // group under the centre one is gone. One row means the discs' centres share a line (the
+        // pill three sit a little higher and are smaller, so their tops differ) and they run
+        // left to right with gaps between them.
+        for scale in [1.0, 1.5] {
             rig.app.settings.ui_scale = (scale * 100.0) as u32;
-            rig.frame(vec![]);
-            rig.frame(vec![]);
+            // The panel eases to its new height (it keeps half the gap a frame), so let it
+            // settle before reading positions: a click aimed at a still-moving disc misses.
+            let mut prev = egui::Rect::NOTHING;
+            for _ in 0..30 {
+                rig.frame(vec![]);
+                let cur = rig
+                    .ctx
+                    .read_response(egui::Id::new(("transport", "CONTROL")))
+                    .map(|r| r.rect)
+                    .unwrap_or(egui::Rect::NOTHING);
+                if cur != egui::Rect::NOTHING
+                    && (cur.min - prev.min).length() < 0.01
+                    && (cur.max - prev.max).length() < 0.01
+                {
+                    break;
+                }
+                prev = cur;
+            }
             let rect = |label: &str| {
                 let id = egui::Id::new(("transport", label));
                 rig.ctx.read_response(id).unwrap().rect
             };
             let (control, undo, solo) = (rect("CONTROL"), rect("Undo"), rect("SOLO CLIP"));
-            // The row count is read off the buttons themselves: in two rows Undo sits below CONTROL, in
-            // one row it shares CONTROL's top.
-            let actual = if undo.top() >= control.bottom() { 2 } else { 1 };
-            assert_eq!(actual, rows, "{scale}");
-            if rows == 2 {
+            let u = 32.0 * scale;
+            for (name, r) in [("SOLO CLIP", solo), ("Undo", undo)] {
                 assert!(
-                    undo.top() >= control.bottom() && solo.right() == undo.left(),
-                    "{scale}"
-                );
-            } else {
-                assert!(
-                    undo.top() == control.top() && solo.left() > control.right(),
-                    "{scale}"
+                    (r.center().y - control.center().y).abs() < 0.1 * u,
+                    "{scale}: {name} off the row"
                 );
             }
+            assert!(
+                solo.left() > control.right() && undo.left() > solo.right(),
+                "{scale}: the discs run left to right"
+            );
             // CONTROL still takes its taps.
             rig.click_id(egui::Id::new(("transport", "CONTROL")));
             assert_eq!(rig.overlays(), [Overlay::CtrlMenu], "{scale}");
@@ -6385,9 +6465,23 @@ mod tests {
         ] {
             assert_eq!(rig.color_of(item), Some(dim), "{item}");
         }
-        // Standing on the CTRL button (x 669..725, on the panel's top), eight rows of 1.25 U: a disabled item (`Add
-        // automation track`, row 3) does nothing.
-        rig.click(pos2(697.0, PANEL_TOP - 4.5 * 40.0));
+        // A disabled item (`Add automation track`, row 3 of the popup's eight rows of 1.25 U) does nothing:
+        // find the popup's sheet from its background fill and click the centre of its third row.
+        let fill = crate::theme::theme_by_id(0)
+            .colors
+            .background
+            .to_color32()
+            .gamma_multiply(0.94);
+        let popup = rig
+            .out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
+                _ => None,
+            })
+            .expect("the popup's sheet");
+        rig.click(pos2(popup.center().x, popup.top() + 3.5 * 40.0));
         assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
         // A tap outside closes it and reaches nothing below.
         rig.click(E4);
@@ -6404,6 +6498,43 @@ mod tests {
         rig.app.song_edited(SongEdit::Replaced, 0);
         rig.click(KEYBOARD_SETTINGS);
         assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
+        // The strip raises the panel to fit it, so its controls move up with it: let the panel settle, then
+        // read the keyboard band's top from the panel as it is now. A spinner's `^` and `v` zones start 0.5 U
+        // above and below its value's centre (`spinner::zones`), and the value's centre sits ~1 pt below the
+        // body's centre, so 0.7 U lands inside the zone while the nominal 0.85 U overshoots the body's edge.
+        let mut prev = egui::Rect::NOTHING;
+        for _ in 0..30 {
+            rig.frame(vec![]);
+            let cur = rig
+                .ctx
+                .read_response(egui::Id::new(("transport", "keyboard_settings")))
+                .map(|r| r.rect)
+                .unwrap_or(egui::Rect::NOTHING);
+            if cur != egui::Rect::NOTHING
+                && (cur.min - prev.min).length() < 0.01
+                && (cur.max - prev.max).length() < 0.01
+            {
+                break;
+            }
+            prev = cur;
+        }
+        let keys_top =
+            540.0 - rig.app.main_screen.panel.expect("a frame was drawn") + TRANSPORT_H * U;
+        let value_centre = |rig: &Rig, want: &str| {
+            rig.out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == want => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("the value is painted")
+        };
+        let key_down = value_centre(&rig, "D") + vec2(0.0, 0.7 * U);
+        let scale_up = value_centre(&rig, "Chromatic") - vec2(0.0, 0.7 * U);
+        let key_centre = value_centre(&rig, "D");
         rig.frame(vec![]);
         rig.take();
         assert!(rig.painted("D") && rig.painted("Chromatic"));
@@ -6412,11 +6543,11 @@ mod tests {
         assert!(!rig.app.history.can_undo());
         // `v` on the key: D# / Eb, an undo step that leaves the scale alone. The key lock changes no audio: no
         // rebuild.
-        rig.click(KEY_DOWN);
+        rig.click(key_down);
         assert_eq!((rig.app.song.key_root, rig.app.song.key_scale), (3, 40));
         assert_eq!(rig.take(), Vec::<String>::new());
         // `^` on the scale: the one before Chromatic in the picker, stored by its own id.
-        rig.click(SCALE_UP);
+        rig.click(scale_up);
         assert_eq!(SCALES[19], "Locrian");
         assert_eq!(rig.app.song.key_scale, scale_to_stored(19));
         assert_eq!(rig.take(), Vec::<String>::new());
@@ -6430,9 +6561,23 @@ mod tests {
         assert!(rig.painted("D") && rig.painted("Chromatic"));
         rig.take();
         // The strip covers the top 3 U of the keyboard band: a press on it plays nothing, and the keys start under it.
-        // (Held past a tap: a tap on its gaps toggles the panel's size.)
-        let strip_bottom = KEYS_TOP + 3.0 * U;
-        for y in [KEYS_TOP + 48.0, strip_bottom - 1.0] {
+        // (Held past a tap: a tap on its gaps toggles the panel's size.) The strip floats over the window's top,
+        // so its top is the window's top, not the keyboard band's: a press in the band above the window still
+        // reaches the keys.
+        let panel = egui::Rect::from_min_max(
+            pos2(
+                0.0,
+                540.0 - rig.app.main_screen.panel.expect("a frame was drawn"),
+            ),
+            pos2(1170.0, 540.0),
+        );
+        let strip_top =
+            crate::ui::midi_body::window_rect(panel, crate::ui::midi_body::MidiBody::Black).top();
+        let strip_bottom = keys_top + 3.0 * U;
+        // A held press is not a tap, so it must not toggle the panel's size: the preferred height stays
+        // as the strip left it (raised to fit the strip).
+        let preferred_before = rig.app.settings.preferred_kbd_size;
+        for y in [strip_top + 8.0, strip_bottom - 1.0] {
             rig.press(pos2(900.0, y));
             for _ in 0..3 {
                 rig.frame(vec![]);
@@ -6440,7 +6585,7 @@ mod tests {
             rig.release(pos2(900.0, y));
             assert_eq!(rig.take(), Vec::<String>::new(), "y {y}");
         }
-        assert_eq!(rig.app.settings.preferred_kbd_size, PANEL_H);
+        assert_eq!(rig.app.settings.preferred_kbd_size, preferred_before);
         // (A key's top edge plays its least velocity: KP's velocity by depth.)
         rig.click(pos2(E4.x, strip_bottom + 1.0));
         let played = rig.take();
@@ -6451,7 +6596,7 @@ mod tests {
             "{played:?}"
         );
         // Escape closes an open spinner popup first, then the panel.
-        rig.click(pos2(KEY_DOWN.x, KEYS_TOP + 60.0));
+        rig.click(key_centre);
         rig.frame(vec![]);
         assert!(rig.painted("G# / Ab"), "the key popup is open");
         rig.frame(escape());
@@ -6468,14 +6613,11 @@ mod tests {
         for _ in 0..3 {
             rig.frame(vec![]);
         }
-        let memory = rig.out.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text().ends_with(" MB") => {
-                Some(t.galley.text().to_owned())
-            }
-            _ => None,
-        });
+        // The transport no longer draws the CPU/RAM meters; the readout lives in the performance
+        // monitor's `App memory`.
+        let memory = rig.app.slots.performance.app_memory.clone();
         assert!(
-            memory.as_ref().is_some_and(|m| m != "0 MB" && m != "-- MB"),
+            memory.ends_with(" MB") && memory != "0 MB" && memory != "-- MB",
             "{memory:?}"
         );
         // A second, less egui's predicted frame time.
@@ -6487,15 +6629,21 @@ mod tests {
     }
 
     #[test]
-    fn hiding_the_meters_hides_the_cpu_and_ram_readouts_and_stops_their_frame_a_second() {
+    fn hiding_the_meters_hides_the_cpu_and_ram_readouts_but_the_ram_poll_still_ticks_once_a_second()
+    {
         let mut rig = Rig::new();
         rig.app.settings.hardware_meters = false;
         for _ in 0..3 {
             rig.frame(vec![]);
         }
         assert!(!rig.texts().iter().any(|t| t.ends_with(" MB")));
+        // The transport's 1 s repaint is the RAM poll's (the performance monitor's `App memory`), which runs
+        // whether the transport meters show or not — so the frame-a-second continues, it is not the meters'.
         let delay = rig.out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-        assert!(delay.as_secs_f32() > 1.0, "{delay:?}");
+        assert!(
+            delay.as_secs_f32() > 0.9 && delay.as_secs_f32() <= 1.0,
+            "{delay:?}"
+        );
     }
 
     #[test]

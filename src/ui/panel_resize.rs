@@ -358,9 +358,11 @@ mod tests {
                 let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 2000.0));
                 let (min, max) = limits(screen);
                 let back = m.u(c / u);
+                // The restore height is max(recent, min + 0.75 U): at small scales 7 U is under that least open
+                // height (the 2000-wide screen's least is ~158), so it comes back as min + 0.75 U, not 7 U.
                 assert_eq!(
                     toggled(back, 7.0 * u, (min, max), c, &m),
-                    7.0 * u,
+                    (7.0 * u).max(min + m.u(OPEN_MIN)),
                     "ppp {ppp}, scale {factor}"
                 );
                 // And a panel a pixel over the least still collapses to it.

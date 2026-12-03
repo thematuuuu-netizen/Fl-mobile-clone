@@ -903,19 +903,29 @@ fn key_lock_snaps_a_midi_note_as_it_sounds_and_records_and_its_off_ends_the_snap
 fn a_midi_note_lights_its_key_in_both_rows_until_its_note_off() {
     let (mut rig, keys) = midi_rig();
     rig.app.settings.show_two_rows = true;
-    rig.app.settings.preferred_kbd_size = 6.0;
+    // Both rows must be on screen for their keys to read: at 6 U the bottom row lies below the screen's bottom,
+    // so the panel is raised to 12 U, where both rows sit inside it.
+    rig.app.settings.preferred_kbd_size = 12.0;
     for _ in 0..10 {
         rig.frame(vec![]);
     }
-    let [top, bottom] = Rig::rows_at(6.0, true)[..] else {
+    let [top, bottom] = Rig::rows_at(12.0, true)[..] else {
         panic!()
     };
-    // C5 (60): the top row's first key, and the bottom row's eighth.
+    // C5 (60): the top row's first key, and the bottom row's eighth — each row starts its range at the view's
+    // slot 0, so the top row's C5 is its first white key and the bottom row's is its eighth. The white key is
+    // `white_w` U wide (the auto width, 19 white keys across the key area).
+    let w = rig.app.main_screen.keys_view.white_w * U;
     let c5 = [
-        pos2(U, top.top() + 0.8 * top.height()),
-        pos2(15.0 * U, bottom.top() + 0.8 * bottom.height()),
+        pos2(top.left() + 0.5 * w, top.top() + 0.8 * top.height()),
+        pos2(
+            bottom.left() + 7.5 * w,
+            bottom.top() + 0.8 * bottom.height(),
+        ),
     ];
     rig.midi(&keys, &[&[0x90, 60, 100]]);
+    // The press spring reaches 0.74 after one frame and 0.95 after two; the > 0.9 check needs the second.
+    rig.frame(vec![]);
     rig.frame(vec![]);
     for at in c5 {
         assert!(rig.key_level(at) > 0.9, "{at:?}: {}", rig.key_level(at));

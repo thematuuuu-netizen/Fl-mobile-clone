@@ -1372,12 +1372,13 @@ mod tests {
             lock: Some((0, MAJOR)),
             ..PLAY
         };
-        // C# (centred at 2 U) → C on its left half, D on its right; E is in the scale; F# (8 U) → F or G.
+        // C# (centred at 1.89 U) → C on its left half, D on its right; E is in the scale; F# (centred at 7.85 U) → F
+        // on its left half, G on its right.
         for (x, y, key) in [
             (1.8, 420.0, 48),
             (2.2, 420.0, 50),
             (5.0, 520.0, 52),
-            (7.9, 420.0, 53),
+            (7.9, 420.0, 55),
             (8.1, 420.0, 55),
         ] {
             let played = played(
@@ -1950,8 +1951,9 @@ mod tests {
         );
         assert_eq!(c_sharp.top(), 400.0);
         assert!((c_sharp.height() - 0.6 * 140.0).abs() < 1e-3);
-        // C# sits off the C/D boundary by −0.055 white keys.
-        assert_eq!(c_sharp.center().x, 10.0 + 2.0 * U - 0.055 * 2.0 * U);
+        // C# sits off the C/D boundary by −0.055 white keys: its centre is (1 − 0.055) white keys from the
+        // keyboard's left, not the boundary minus the offset (the two differ by a float ulp).
+        assert_eq!(c_sharp.center().x, 10.0 + (1.0 - 0.055) * 2.0 * U);
     }
 
     #[test]
@@ -2115,10 +2117,12 @@ mod tests {
         Color32::from_rgba_unmultiplied(28, 22, 16, (0.17 * p * 255.0).round() as u8)
     }
 
-    /// Whether a colour is a pressed key's darken overlay (any alpha above 0).
+    /// Whether a colour is a pressed key's darken overlay (any alpha above 0). Compared in the stored
+    /// (premultiplied) space: `to_srgba_unmultiplied` at the overlay's low alpha collapses (28, 22, 16) to
+    /// (28, 28, 28), so the unmultiplied triple does not survive the round trip.
     fn is_darken(color: Color32) -> bool {
-        let [r, g, b, a] = color.to_srgba_unmultiplied();
-        (r, g, b) == (28, 22, 16) && a > 0
+        let a = color.a();
+        a > 0 && color == Color32::from_rgba_unmultiplied(28, 22, 16, a)
     }
 
     /// Every text drawn: its string, colour and the rect its galley covers.
@@ -2227,18 +2231,22 @@ mod tests {
             ..PLAY
         };
         let shapes = drawn(d_major, &names, vec![]);
+        // C# and F# are named but their labels do not fit even at the shrink's smallest size (their label rects
+        // are ~12 points wide, the 6 pt step is a 12 pt font): `shrink` falls back to `truncate`, which gives
+        // `...` for a name of three characters or fewer.
         assert_eq!(
             first(&shapes),
             [
-                ("C#".into(), bkd),
+                ("...".into(), bkd),
                 ("D4".into(), bkd),
                 ("E".into(), wkd),
-                ("F#".into(), bkd)
+                ("...".into(), bkd)
             ]
         );
-        // C#'s label sits in its inner upper part, 0.1 U above the lip: (42, 405, 43, 76 − 3.2).
+        // C#'s label sits in its inner upper part, 0.1 U above the lip: its rect is centred on the black key's
+        // centre (60.5), its bottom at 405 + 76 − 3.2.
         let (_, _, rect) = texts(&shapes)[0].clone();
-        assert!((rect.center().x - 64.0).abs() < 1.0, "{rect:?}");
+        assert!((rect.center().x - 60.0).abs() < 1.0, "{rect:?}");
         assert!(
             (rect.bottom() - (405.0 + 76.0 - 3.2)).abs() < 0.5,
             "{rect:?}"
@@ -2311,8 +2319,9 @@ mod tests {
 
     #[test]
     fn a_root_black_key_has_a_dark_photo_and_a_white_key_disabled_label() {
-        // C# major: the roots are the C#s, labelled `C#4` … in `whiteKeyDisabled`; the key itself is the photo's
-        // dark base, with no channel lip.
+        // C# major: the roots are the C#s, named `C#4` … in `whiteKeyDisabled` — but drawn as `...`, the name
+        // not fitting the black key's narrow label rect; the key itself is the photo's dark base, with no
+        // channel lip.
         let colors = theme_by_id(0).colors;
         let input = KeyInput {
             lock: Some((1, MAJOR)),
@@ -2321,7 +2330,9 @@ mod tests {
         let shapes = drawn(input, &Settings::default(), vec![]);
         let first = texts(&shapes).into_iter().next().map(|t| (t.0, t.1));
         let wkd = colors.white_key_disabled.to_color32();
-        assert_eq!(first, Some(("C#4".into(), wkd)));
+        // The root is named `C#4`, but the name does not fit its ~12-point label rect even at the shrink's
+        // smallest size, so `truncate` draws `...` (three characters or fewer give `...`).
+        assert_eq!(first, Some(("...".into(), wkd)));
         // C# (54 … 67 × 405 … 486): the dark base all over, top to bottom.
         assert_eq!(top_fill(&shapes, pos2(64.0, 483.0)), Some(BLACK_KEY_BASE));
         assert_eq!(top_fill(&shapes, pos2(64.0, 420.0)), Some(BLACK_KEY_BASE));

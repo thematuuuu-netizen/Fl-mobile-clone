@@ -193,12 +193,13 @@ mod message_tests {
         ctx
     }
 
-    fn texts(shapes: &[ClippedShape]) -> Vec<(String, Rect)> {
+    fn texts(shapes: &[ClippedShape]) -> Vec<(String, Rect, Rect)> {
         (shapes.iter())
             .filter_map(|c| match &c.shape {
                 Shape::Text(t) => Some((
                     t.galley.text().to_owned(),
                     t.galley.rect.translate(t.pos.to_vec2()),
+                    c.clip_rect,
                 )),
                 _ => None,
             })
@@ -212,14 +213,14 @@ mod message_tests {
         screen: Rect,
         /// The painted `menuFill` panel.
         panel: Rect,
-        texts: Vec<(String, Rect)>,
+        texts: Vec<(String, Rect, Rect)>,
     }
 
     impl Shown {
         /// The texts above the `OK` button, in order.
         fn lines(&self) -> Vec<&str> {
             let n = self.texts.len() - 1;
-            self.texts[..n].iter().map(|(t, _)| t.as_str()).collect()
+            self.texts[..n].iter().map(|(t, _, _)| t.as_str()).collect()
         }
 
         /// The room a line has: 60 % of the panel.
@@ -283,8 +284,13 @@ mod message_tests {
             );
             let bounds = shown.screen.shrink2(vec2(0.0, m.u(MARGIN)));
             assert!(bounds.contains_rect(shown.panel), "{case}");
-            for (text, rect) in &shown.texts {
-                assert!(shown.panel.contains_rect(*rect), "{case}: {text}");
+            for (text, rect, clip) in &shown.texts {
+                // A line scrolled out of the text's room is clipped, not drawn: only a line with a visible
+                // part must be inside the panel (the message scrolls past the screen's margins).
+                assert!(
+                    !clip.intersects(*rect) || shown.panel.contains_rect(*rect),
+                    "{case}: {text}"
+                );
             }
             // Wrapped, in order, no word broken, each line as full as it can be.
             let words: Vec<&str> = shown.lines().iter().flat_map(|l| l.split(' ')).collect();
@@ -330,7 +336,7 @@ mod message_tests {
         for (ppp, size) in WINDOWS {
             let shown = show(&["Delete?", "Really."], size, ppp);
             let case = format!("ppp {ppp}, {size:?}");
-            let texts: Vec<&str> = shown.texts.iter().map(|(t, _)| t.as_str()).collect();
+            let texts: Vec<&str> = shown.texts.iter().map(|(t, _, _)| t.as_str()).collect();
             assert_eq!(texts, ["Delete?", "Really.", "OK"], "{case}");
             // Centred on the screen: 1 + 2 + 0.5 + 1.25 + 1 U tall.
             assert!(

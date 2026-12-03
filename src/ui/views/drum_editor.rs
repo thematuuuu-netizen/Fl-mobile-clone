@@ -637,8 +637,13 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) {
     }
     restretched(state, ui, app);
     let pads = &mut state.pads;
-    // A window exactly 0 tall hides them.
-    let shown = app.regions.window.height() != 0.0;
+    // A window exactly 0 tall hides them, as does a keys area with no height left (K = panel − bar −
+    // strip ≤ 0: the strip eats the keys' room, so the pads have nowhere to sit).
+    let keys_h = app.regions.keyboard.bottom()
+        - app.regions.transport.top()
+        - app.cx.m.u(crate::ui::main_screen::TRANSPORT_H)
+        - app.regions.strip.height();
+    let shown = app.regions.window.height() != 0.0 && keys_h > 0.0;
     match pads_channel(app.song, *app.selected).filter(|_| shown) {
         Some(channel) => show_pads(pads, ui, app, channel),
         None => release(pads, app.audio),

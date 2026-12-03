@@ -324,6 +324,49 @@ fn decode_png_rgba(png: &[u8], size: [usize; 2]) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied(size, &pixels))
 }
 
+/// Downscale `image` to fit within `max_side` on both sides, preserving its aspect ratio: a box average
+/// over the RGBA pixels. A no-op when the image already fits — on a real device the limit is the GPU's
+/// `GL_MAX_TEXTURE_SIZE` (far above the bodies), so this only ever shrinks in a headless test context,
+/// whose default limit is 2048 while the bodies are 2560×1440 / 2720×1536. The UV mapping is unchanged
+/// (`body_shape` maps UV 0–1 over the whole image), so the hole positions from `geom()` stay correct.
+fn downscale_to_fit(image: ColorImage, max_side: usize) -> ColorImage {
+    let [w, h] = image.size;
+    if max_side == 0 || (w <= max_side && h <= max_side) {
+        return image;
+    }
+    let scale = max_side as f32 / w.max(h) as f32;
+    let new_w = ((w as f32 * scale).round() as usize).max(1);
+    let new_h = ((h as f32 * scale).round() as usize).max(1);
+    let mut pixels = Vec::with_capacity(new_w * new_h);
+    for oy in 0..new_h {
+        let sy0 = oy * h / new_h;
+        let sy1 = ((oy + 1) * h / new_h).max(sy0 + 1);
+        for ox in 0..new_w {
+            let sx0 = ox * w / new_w;
+            let sx1 = ((ox + 1) * w / new_w).max(sx0 + 1);
+            let (mut r, mut g, mut b, mut a) = (0u32, 0u32, 0u32, 0u32);
+            let mut n = 0u32;
+            for sy in sy0..sy1 {
+                for sx in sx0..sx1 {
+                    let p = image.pixels[sy * w + sx];
+                    r += u32::from(p.r());
+                    g += u32::from(p.g());
+                    b += u32::from(p.b());
+                    a += u32::from(p.a());
+                    n += 1;
+                }
+            }
+            pixels.push(Color32::from_rgba_unmultiplied(
+                (r / n) as u8,
+                (g / n) as u8,
+                (b / n) as u8,
+                (a / n) as u8,
+            ));
+        }
+    }
+    ColorImage::new([new_w, new_h], pixels)
+}
+
 /// The body's texture in `ctx`, decoded once from its stored `.png.b64` text and cached: `None` when the stored
 /// bytes do not decode (the backdrop then falls back to a flat fill, and the test below catches it).
 pub fn body_texture(ctx: &Context, body: MidiBody) -> Option<TextureHandle> {
@@ -337,6 +380,10 @@ pub fn body_texture(ctx: &Context, body: MidiBody) -> Option<TextureHandle> {
         MidiBody::White => include_str!("../../assets/midi/chassis-white.png.b64"),
     });
     let image = decode_png_rgba(&png, g.img)?;
+    // `load_texture` debug-asserts the image fits the context's texture limit (2048 in a headless test
+    // context, far larger on the phone's GPU); downscale first so the bodies load everywhere.
+    let max_side = ctx.input(|i| i.max_texture_side);
+    let image = downscale_to_fit(image, max_side);
     let name = match body {
         MidiBody::Black => "midi_body_black",
         MidiBody::White => "midi_body_white",
@@ -462,6 +509,27 @@ mod tests {
             let leather = image.pixels[300 * size[0] + 300];
             assert_eq!(leather.a(), 255, "{body:?} chassis solid");
         }
+    }
+
+    #[test]
+    fn the_downscaler_fits_the_texture_limit() {
+        // A black-body-sized image at the headless test limit (2048): scales to 2048×1152.
+        let big = ColorImage::new(
+            [2560, 1440],
+            vec![Color32::from_rgba_unmultiplied(10, 20, 30, 255); 2560 * 1440],
+        );
+        let small = downscale_to_fit(big, 2048);
+        assert_eq!(small.size, [2048, 1152]);
+        assert_eq!(
+            small.pixels[0],
+            Color32::from_rgba_unmultiplied(10, 20, 30, 255)
+        );
+        // An image that already fits is returned unchanged.
+        let fits = ColorImage::filled([106, 640], Color32::TRANSPARENT);
+        assert_eq!(downscale_to_fit(fits.clone(), 2048).size, [106, 640]);
+        // A tall image is limited by its height, not its width.
+        let tall = ColorImage::filled([100, 3000], Color32::WHITE);
+        assert_eq!(downscale_to_fit(tall, 2048).size, [68, 2048]);
     }
 
     #[test]

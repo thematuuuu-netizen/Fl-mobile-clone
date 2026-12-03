@@ -2938,7 +2938,6 @@ mod tests {
     #[test]
     fn rec_toggles_the_arm_and_draws_its_icon_in_the_record_colour_while_armed() {
         with_transport(|rig, paint, rec, armed| {
-            let text = theme_by_id(0).colors.text.to_color32();
             // REC is a v14 glass transport button now: its glass disc is painted under the icon. Both
             // are filled circles centred in the slot (the disc's border is a stroked circle with a
             // transparent fill, so it is not collected), in paint order: disc first, icon over it.
@@ -2964,23 +2963,29 @@ mod tests {
                 (caption, circles.first().copied(), circles.last().copied())
             };
             let idle = rig.frame(vec![], paint);
-            assert_eq!(ink(&idle), (Some(text), Some(glass), Some(text)));
+            // The button is icons-only now: no "REC" caption is drawn. Unarmed, its icon is the prototype's
+            // dimmed grey at α 0.26 over the glass disc.
+            let off = Color32::from_rgb(0xa7, 0xad, 0xb6).gamma_multiply(OFF_ALPHA);
+            assert_eq!(ink(&idle), (None, Some(glass), Some(off)));
             assert!(!armed.get());
-            // A tap arms: the icon (a filled circle) turns the record colour from that frame on; the caption stays. The
-            // hovering pointer brightens both ×1.25; the glass disc under them does not change.
-            let text = brighter(text, HOVER_GAIN);
+            // A tap arms: the icon (a filled circle) turns the record colour from that frame on. The hovering
+            // pointer brightens it ×1.25 (red already clamps); the glass disc under it does not change, and the
+            // latched LED's dot under the icon is the record colour too, so the last circle is red either way.
             let at = rec.center();
             rig.frame(vec![egui::Event::PointerMoved(at)], paint);
             rig.frame(vec![button(at, true)], paint);
             let tapped = rig.frame(vec![button(at, false)], paint);
             assert!(armed.get());
             let red = brighter(crate::theme::RECORD_COLOR.to_color32(), HOVER_GAIN);
-            assert_eq!(ink(&tapped), (Some(text), Some(glass), Some(red)));
-            // Another tap disarms.
+            assert_eq!(ink(&tapped), (None, Some(glass), Some(red)));
+            // Another tap disarms: the icon is the dimmed grey again, brightened ×1.25 by the hover.
             rig.frame(vec![button(at, true)], paint);
             let tapped = rig.frame(vec![button(at, false)], paint);
             assert!(!armed.get());
-            assert_eq!(ink(&tapped), (Some(text), Some(glass), Some(text)));
+            assert_eq!(
+                ink(&tapped),
+                (None, Some(glass), Some(brighter(off, HOVER_GAIN)))
+            );
         });
     }
 
@@ -3094,8 +3099,12 @@ mod tests {
         }
         assert!(screen.add_channel_open, "the popup closed by itself");
 
-        let transport = Regions::new(crate::ui::offscreen::SCREEN, &m).transport;
-        let play = transport.center();
+        // Play is the panel's fifth disc, not the transport bar's centre: the bar's centre is above the disc row.
+        let regions = Regions::new(crate::ui::offscreen::SCREEN, &m);
+        let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
+        let play = crate::ui::midi_body::disc_rects(panel, crate::ui::midi_body::MidiBody::Black)
+            [4]
+        .center();
         click(&ctx, &mut screen, &mut song, &mut time, scale, play);
         assert!(!screen.add_channel_open, "the outside click did not close");
         assert!(!screen.playing, "the outside click toggled play");

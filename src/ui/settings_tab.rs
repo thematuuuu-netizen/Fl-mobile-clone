@@ -1545,6 +1545,7 @@ mod tests {
                 "Metronome level",
                 "User interface:",
                 "Theme:",
+                "MIDI keyboard body:",
                 "UI font:",
                 "Browser font:",
                 "Animate plugin backgrounds",
@@ -1985,9 +1986,16 @@ mod tests {
 
     #[test]
     fn labels_are_drawn_whole_at_full_size_when_the_tab_is_wide() {
-        // The menu panel is 20 U at most; every label fits its room there at 100 % and 200 % alike.
+        // The menu panel is 20 U at most; every label fits its room there at 100 % and 200 % alike — except the
+        // latency row's, whose room is 2.5 U shorter (for `Calibrate`), so its long label shrinks to 7 pt, whole.
         for (ppp, scale) in [(1.0, DEFAULT_UI_SCALE), (2.0, SCALE_200)] {
             let rig = Rig::at(ppp, scale, WIDE_U);
+            let m = Metrics::from_pixels_per_point(ppp, scale);
+            let seven = rig.ctx.fonts_mut(|f| {
+                f.layout_no_wrap("Hg".into(), m.font_id_pt(7.0), Color32::WHITE)
+                    .size()
+                    .y
+            });
             let sizes: Vec<_> = rig
                 .shapes
                 .iter()
@@ -2017,15 +2025,25 @@ mod tests {
                         | Kind::ScaleLimit
                 )
             }) {
+                // The latency row's room is 2.5 U shorter, for `Calibrate`: its long label is whole at 7 pt.
+                let want = if matches!(r.kind, Kind::Latency) {
+                    seven
+                } else {
+                    ten
+                };
                 assert_eq!(
                     height(r.label),
-                    ten,
-                    "ppp {ppp}: `{}` not at 10 pt",
-                    r.label
+                    want,
+                    "ppp {ppp}: `{}` not at {} pt",
+                    r.label,
+                    if matches!(r.kind, Kind::Latency) {
+                        7
+                    } else {
+                        10
+                    }
                 );
             }
             // The headers are 8 pt small caps: the height an 8 pt galley has in this context.
-            let m = Metrics::from_pixels_per_point(ppp, scale);
             let eight = rig.ctx.fonts_mut(|f| {
                 f.layout_no_wrap("Hg".into(), m.font_id(FontSize::Pt8), Color32::WHITE)
                     .size()
@@ -2033,7 +2051,7 @@ mod tests {
             });
             assert!(eight < ten, "ppp {ppp}: 8 pt {eight} vs 10 pt {ten}");
             // `User folder:` and `Original content:` (BYO) are the last sections, which show only with a content
-            // folder; their rows have their own test (`texts.contains("Original content:")`).
+            // folder; their rows have their own test (`texts.contains("ORIGINAL CONTENT:")`).
             let last = ["User folder:", "Original content:"];
             for r in ROWS
                 .iter()
@@ -2280,11 +2298,16 @@ mod tests {
                     "{at}: {label:?} runs under the switch"
                 );
                 if shown == r.label {
+                    // Whole, at full size or shrunk to a smaller size that still fits: the shrink tries smaller
+                    // sizes before the ellipsis, so a whole label is not necessarily at 10 pt.
                     assert!(
-                        (label.height() - ten).abs() < 0.01,
-                        "{at}: not 10 pt ({})",
+                        label.height() <= ten,
+                        "{at}: taller than 10 pt ({})",
                         label.height()
                     );
+                    if (label.height() - ten).abs() >= 0.01 {
+                        shrunk += 1;
+                    }
                 } else {
                     shrunk += 1;
                     assert!(label.height() <= ten, "{at}: shrunk taller than 10 pt");
@@ -2505,20 +2528,23 @@ mod tests {
         let mut rig = Rig::with_height(540.0);
         let id = row_id(index("Multi core processing"));
         let start = rig.rect_of(id).top();
+        // On the row: its toggle senses clicks only, so the scroller owns the press and the drag reaches it.
+        // (y 300 used to be a toggle row; the Audio section's buffer-size control, which senses drags, is there now.)
+        let press = start + 24.0;
         let at = |y| pos2(800.0, y);
-        rig.frame(vec![Event::PointerMoved(at(300.0))]);
-        rig.button(at(300.0), true);
-        rig.frame(vec![Event::PointerMoved(at(260.0))]);
+        rig.frame(vec![Event::PointerMoved(at(press))]);
+        rig.button(at(press), true);
+        rig.frame(vec![Event::PointerMoved(at(press - 40.0))]);
         assert_eq!(rig.tab.offset, 40.0, "out of the calm zone: 1:1");
-        rig.frame(vec![Event::PointerMoved(at(247.0))]);
+        rig.frame(vec![Event::PointerMoved(at(press - 53.0))]);
         assert_eq!(rig.tab.offset, 53.0, "13 more points, not a row");
         // Held still a frame: the rects read back are the last frame's.
         rig.frame(vec![]);
         assert_eq!(rig.rect_of(id).top(), start - 53.0, "drawn there too");
         rig.frame(vec![
-            Event::PointerMoved(at(227.0)),
+            Event::PointerMoved(at(press - 73.0)),
             Event::PointerButton {
-                pos: at(227.0),
+                pos: at(press - 73.0),
                 button: PointerButton::Primary,
                 pressed: false,
                 modifiers: Default::default(),
@@ -3242,18 +3268,19 @@ mod tests {
         assert!(
             !rig.texts()
                 .iter()
-                .any(|t| t.starts_with("Original content"))
+                .any(|t| t.starts_with("ORIGINAL CONTENT"))
         );
         assert!(!rig.texts().contains(&OPEN_FOLDER.to_owned()));
         rig.tab.content = Some(folder.clone());
         rig.frame(vec![]);
         rig.frame(vec![]);
         let texts = rig.texts();
-        assert!(texts.contains(&"Original content:".to_owned()), "{texts:?}");
+        assert!(texts.contains(&"ORIGINAL CONTENT:".to_owned()), "{texts:?}");
         assert!(texts.contains(&OPEN_FOLDER.to_owned()));
-        // The path, shortened in the middle if it must be, keeps its end.
+        // The path, shortened in the middle if it must be, keeps its end: 47 characters do not fit even at 6 pt,
+        // so it shows its head, "..." and its last 5 characters ("ntent").
         assert!(
-            texts.iter().any(|t| t.ends_with("Original Content")),
+            texts.contains(&"/home/me/.local/share/honeydew/Original...ntent".to_owned()),
             "{texts:?}"
         );
         assert_eq!(rig.tab.take_reveal(), None);

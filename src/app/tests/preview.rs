@@ -54,6 +54,22 @@ impl Rig {
         self.click_text_button("SOLO CLIP");
     }
 
+    /// SOLO CLIP's disc, if the transport draws it: it shows while the current track has a current clip.
+    fn solo_button(&self) -> Option<Rect> {
+        self.ctx
+            .read_response(egui::Id::new(("transport", "SOLO CLIP")))
+            .map(|r| r.rect)
+    }
+
+    /// Whether SOLO CLIP is lit: its LED dot, a circle in the text colour inside its disc. The glass disc
+    /// itself is drawn latched or not, so it says nothing.
+    fn solo_lit(&self, slot: Rect) -> bool {
+        self.out.shapes.iter().any(|s| match &s.shape {
+            Shape::Circle(c) => c.fill == ink() && slot.contains(c.center),
+            _ => false,
+        })
+    }
+
     /// Where the engine the app sent last plays to from `tick`, 1024 frames on (a few ticks).
     fn engine_from(&self, tick: u64) -> u64 {
         use honeydew_audio::device::AudioRenderer;
@@ -68,35 +84,24 @@ impl Rig {
 
 #[test]
 fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_lights_while_on() {
-    // A lane with no clip has no editor to open, and nothing to solo.
+    // A lane with no clip has no editor to open, and nothing to solo: no SOLO CLIP button at all.
     let mut rig = Rig::with_synth();
     rig.app.navigate(Nav::Edit(1));
     rig.slide_split();
-    assert!(!rig.painted("SOLO CLIP"));
+    assert!(rig.solo_button().is_none());
 
+    // The button is a glass icon disc now (no caption): it shows with a current clip, unlit while off.
     let mut rig = Rig::previewable();
-    assert_eq!(rig.color_of("SOLO CLIP"), Some(ink()));
+    let slot = rig.solo_button().expect("SOLO CLIP shows");
+    assert!(!rig.solo_lit(slot));
     rig.preview();
     assert_eq!(rig.app.preview, Some(SYNTH_1));
     rig.frame(vec![]);
-    // Lit: a `text` disc behind the icon, and no caption.
-    assert!(!rig.painted("SOLO CLIP"));
-    let slot = rig
-        .ctx
-        .read_response(egui::Id::new(("transport", "SOLO CLIP")))
-        .unwrap()
-        .rect;
-    let lit = |rig: &Rig| {
-        rig.out.shapes.iter().any(|s| {
-            matches!(&s.shape,
-            Shape::Circle(c) if c.center == slot.center() && c.radius > slot.width() / 3.0)
-        })
-    };
-    assert!(lit(&rig));
+    assert!(rig.solo_lit(slot), "lit: the LED under its glass");
     rig.preview();
     assert_eq!(rig.app.preview, None);
     rig.frame(vec![]);
-    assert!(rig.painted("SOLO CLIP") && !lit(&rig));
+    assert!(rig.solo_button().is_some() && !rig.solo_lit(slot));
 
     // The drum editor, the playlist and the mixer have it too: the current track keeps its current clip.
     for nav in [
@@ -107,7 +112,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
         rig.app.navigate(nav.clone());
         rig.frame(vec![]);
         rig.frame(vec![]);
-        assert!(rig.painted("SOLO CLIP"), "{nav:?}");
+        assert!(rig.solo_button().is_some(), "{nav:?}");
     }
 }
 
@@ -256,8 +261,9 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
     // drops: the swap goes on.
     use crate::song::{DrumKit, SamplerSlot};
     use egui::TouchPhase::{End, Move, Start};
-    let pad = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 0);
-    let to = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 1);
+    // The pads' first row is below the default 5 U panel: an 8 U panel brings it on screen.
+    let pad = super::editor_wiring::pad_in(8.0, 0);
+    let to = super::editor_wiring::pad_in(8.0, 1);
     let at = |phase, pos| egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(7),
@@ -276,6 +282,12 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
         rig.app.song_edited(SongEdit::Final, 0);
         rig.app.navigate(Nav::EditClip(DRUMS));
         rig.slide_split();
+        // The pads' first row is below the default 5 U panel: an 8 U panel brings it on screen (the panel
+        // takes a few frames to grow).
+        rig.app.settings.preferred_kbd_size = 8.0;
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
         rig
     };
     let pads = |rig: &Rig| {
@@ -362,7 +374,8 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
     rig.rec.0.borrow_mut().tick = 7 * ppq;
     rig.frame(vec![at(End, pad)]);
     rig.frame(vec![]);
-    rig.click(PLAY);
+    // The Play disc moved up with the raised panel: stop through its id, not the 5 U `PLAY` place.
+    rig.click_id(egui::Id::new(("transport", "play")));
     let hits: Vec<(u32, f64)> = (rig.app.song.channels[1].lanes.iter())
         .flat_map(|l| l.clips.iter())
         .flat_map(|c| {

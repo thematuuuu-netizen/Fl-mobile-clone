@@ -494,13 +494,19 @@ fn toggle_keyboard_panel_is_a_global_key_that_an_auto_repeat_never_toggles() {
     };
     assert_eq!(fired(false), [Global::TogglePanel]);
     assert_eq!(fired(true), [], "an auto-repeat is spent without acting");
-    // Applied: the 5 U panel collapses to the bar; again, it opens to the recent 5 U.
+    // Applied: the 5 U panel collapses to the least height — the toggle aims at 0 and the release snap raises
+    // it to the minimum (the top strip) — and the collapse records no new recent, so again it opens to the
+    // recent 5 U.
     let mut rig = Rig::new();
     let ctx = rig.ctx.clone();
     let (mut rewind, mut navs) = (false, Vec::new());
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
+    let (min, _) = crate::ui::panel_resize::limits(screen);
     rig.app
         .global(&ctx, Global::TogglePanel, &mut rewind, &mut navs);
-    assert_eq!(rig.app.settings.preferred_kbd_size, 1.75);
+    assert_eq!(rig.app.settings.preferred_kbd_size, min / m.u(1.0));
+    assert_eq!(rig.app.settings.recent_kbd_size, 5.0);
     rig.app
         .global(&ctx, Global::TogglePanel, &mut rewind, &mut navs);
     assert_eq!(rig.app.settings.preferred_kbd_size, 5.0);

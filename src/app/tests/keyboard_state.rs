@@ -8,6 +8,11 @@ use crate::ui::keyboard::KeyView;
 use eframe::egui::Rect;
 use honeydew_audio::device::AudioRenderer;
 
+/// The white-key width a frame writes while the key-width setting is auto (the rig's default): the key area fits
+/// 19 white keys across 939.7 pt, at U = 32 pt, so 939.7 / (19 · 32) U. The frame overwrites any view's width
+/// with it (the setting's, or auto — `MainScreen::chrome`), so the views a channel keeps differ in scroll alone.
+const AUTO_WHITE_W: f32 = 939.744 / (19.0 * 32.0);
+
 #[test]
 fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
     for (width, scale) in [(480.0, 75), (1170.0, 100), (2048.0, 125)] {
@@ -152,11 +157,11 @@ fn each_channel_gets_its_keyboard_scroll_and_zoom_back() {
     let mut rig = two_synths();
     let a = KeyView {
         left: 40.0,
-        white_w: 3.0,
+        white_w: AUTO_WHITE_W,
     };
     let b = KeyView {
         left: 30.0,
-        white_w: 2.0,
+        white_w: AUTO_WHITE_W,
     };
     rig.app.main_screen.keys_view = a;
     rig.frame(vec![]);
@@ -208,11 +213,11 @@ fn a_loaded_song_starts_with_no_keyboard_views_kept() {
     let mut rig = two_synths();
     let a = KeyView {
         left: 40.0,
-        white_w: 3.0,
+        white_w: AUTO_WHITE_W,
     };
     let b = KeyView {
         left: 30.0,
-        white_w: 2.0,
+        white_w: AUTO_WHITE_W,
     };
     rig.app.main_screen.keys_view = a;
     rig.frame(vec![]);
@@ -320,11 +325,11 @@ fn keyboard_views_follow_their_channel_across_a_delete_and_its_undo() {
     let mut rig = two_synths();
     let a = KeyView {
         left: 40.0,
-        white_w: 3.0,
+        white_w: AUTO_WHITE_W,
     };
     let b = KeyView {
         left: 30.0,
-        white_w: 2.0,
+        white_w: AUTO_WHITE_W,
     };
     rig.app.main_screen.keys_view = a;
     rig.frame(vec![]);
@@ -352,11 +357,11 @@ fn a_new_channel_on_an_id_an_undo_freed_gets_no_stale_keyboard_view() {
     let mut rig = Rig::with_synth();
     let a = KeyView {
         left: 40.0,
-        white_w: 3.0,
+        white_w: AUTO_WHITE_W,
     };
     let b = KeyView {
         left: 30.0,
-        white_w: 2.0,
+        white_w: AUTO_WHITE_W,
     };
     rig.app.main_screen.keys_view = a;
     rig.frame(vec![]);

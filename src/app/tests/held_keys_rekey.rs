@@ -307,7 +307,6 @@ fn a_key_column_press_held_as_its_rolls_channel_moves_sounds_on_until_its_releas
 fn a_song_load_under_a_held_piano_key_or_chord_editor_button_sounds_nothing_until_pressed_again() {
     // The load stops every live note; a finger still on the piano or on the chord editor's button
     // holds nothing on the new song until it lifts and presses again.
-    let seventh = pos2(1.5 * 1170.0 / 7.0, KEYS_TOP + 0.4 * U);
     for editor in [false, true] {
         let mut rig = Rig::with_synth();
         rig.app.settings.keyboard_kind = match editor {
@@ -316,7 +315,37 @@ fn a_song_load_under_a_held_piano_key_or_chord_editor_button_sounds_nothing_unti
         } as u8;
         rig.app.slots.keyboard_settings.editor = editor;
         rig.frame(vec![]);
-        let at = if editor { seventh } else { E4 };
+        // The editor is laid out from the body's window, not the keyboard band: its "7" button
+        // (row 0, second of the seven extensions) sits at the window's top, 905 points wide, so
+        // the fixed place — seven equal columns across the full width from the band's top —
+        // misses it in both axes. Read the button's live rect once it stops moving (the panel
+        // eases, and the buttons rise with it while it does), and touch its centre.
+        let at = if editor {
+            let id = egui::Id::new("chord_editor").with((0_usize, 1_usize));
+            let mut prev = egui::Rect::NOTHING;
+            for _ in 0..30 {
+                rig.frame(vec![]);
+                let cur = rig
+                    .ctx
+                    .read_response(id)
+                    .map(|r| r.rect)
+                    .unwrap_or(egui::Rect::NOTHING);
+                if cur != egui::Rect::NOTHING
+                    && (cur.min - prev.min).length() < 0.01
+                    && (cur.max - prev.max).length() < 0.01
+                {
+                    break;
+                }
+                prev = cur;
+            }
+            rig.ctx
+                .read_response(id)
+                .expect("the chord editor's 7 button")
+                .rect
+                .center()
+        } else {
+            E4
+        };
         let touch = |phase| {
             vec![egui::Event::Touch {
                 device_id: egui::TouchDeviceId(1),

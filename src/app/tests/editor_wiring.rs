@@ -23,10 +23,21 @@ fn strip(row: usize, ctl: Ctl) -> egui::Id {
 }
 
 /// The keyboard band at the default panel height, where the drum view has its pads, and the centre of pad `index`
-/// there.
+/// there, clamped into the screen: on the default 5 U panel only the first row's top sliver shows (the centres
+/// are below 540), and a press on that sliver still plays the pad.
 const KEYBOARD: egui::Rect = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
 fn pad(index: usize) -> Pos2 {
-    pad_in(crate::ui::keyboard_settings::PANEL_H, index)
+    let at = pad_in(crate::ui::keyboard_settings::PANEL_H, index);
+    pos2(at.x, at.y.min(540.0 - 10.0))
+}
+
+/// The pads' area at the default panel height: the pads live in the body's window, below the screen's bottom
+/// edge on the 5 U panel, so their texts are below the keyboard band ([`KEYBOARD`] ends at 540).
+fn pads_area() -> Rect {
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
+    let keys = Regions::sized(screen, crate::ui::keyboard_settings::PANEL_H * U, &m).window;
+    crate::ui::keyboard_settings::pads_rect(keys, &m)
 }
 
 /// The centre of pad `index` under a keyboard panel `panel_u` U tall, once it has its height. On the default 5 U
@@ -1233,26 +1244,42 @@ fn a_pad_dropped_on_another_swaps_their_slots_as_one_undo_step() {
 fn the_keys_take_no_touch_with_the_master_alone_and_key_lock_snaps_a_major_songs_c_sharp() {
     // The master alone: the keys are disabled, so a press is neither played nor drawn.
     let mut rig = Rig::new();
-    let lit = |rig: &Rig| rig.key_level(E4) > 0.0;
+    let lit = |rig: &Rig| rig.press_amount(E4) > 0.0;
     rig.click(OUTSIDE);
     rig.take();
     rig.press(E4);
     assert!(!lit(&rig));
     rig.release(E4);
     assert_eq!(rig.take(), Vec::<String>::new());
-    // C major: C# (centred on 2 U) plays C on its left half and D on its right; E is in the scale.
+    // C major: C# (centred on 236.1, its black key spanning 218.8…253.4) plays C on its left half and D on its
+    // right; E is in the scale.
     let mut rig = Rig::with_synth();
     rig.app.song.key_scale = crate::song::scales::scale_to_stored(0);
-    for (x, key) in [(1.8, 48), (2.2, 50), (5.0, 52)] {
-        let at = pos2(x * U, 445.5);
+    for (x, key) in [(228.0, 48), (244.0, 50), (313.1, 52)] {
+        let at = pos2(x, LOW);
         rig.press(at);
         rig.release(at);
         let on = rig.take().first().cloned().unwrap_or_default();
-        assert!(on.starts_with(&format!("NoteOn 1 {key} ")), "{x} U: {on}");
+        assert!(on.starts_with(&format!("NoteOn 1 {key} ")), "{x}: {on}");
     }
 }
 
 impl Rig {
+    /// A key's press amount at `at`, 0 when untouched: the press darken `rgba(28,22,16,.17)` is the topmost
+    /// rect over a pressed key, its alpha the amount (`press_spring`: stiffness 1150, damping 46, `dt`
+    /// clamped to 1/30 — one frame toward the target reaches 0.61). The old `key_level` (white toward the
+    /// channel colour) no longer measures the ivory keys, whose press is this darken.
+    fn press_amount(&self, at: Pos2) -> f32 {
+        let top = (self.out.shapes.iter().rev()).find_map(|s| match &s.shape {
+            Shape::Rect(r) if r.rect.contains(at) => Some(r.fill),
+            _ => None,
+        });
+        match top {
+            Some(c) if c.a() < 255 => f32::from(c.a()) / (0.17 * 255.0),
+            _ => 0.0,
+        }
+    }
+
     /// The hexagons the last frame painted in the keyboard band: the pads, if they show.
     fn pad_hexes(&self) -> usize {
         let hex = |s: &&egui::epaint::ClippedShape| matches!(&s.shape, Shape::Path(p) if p.points.len() == 6 && KEYBOARD.contains(p.points[0]));
@@ -2858,20 +2885,22 @@ fn a_press_held_over_the_hide_stays_ignored_until_its_release_without_any_focus_
     // The key lights while held, then fades.
     let mut rig = Rig::with_synth();
     rig.press(E4);
-    assert!((rig.key_level(E4) - 0.9).abs() < 0.01);
+    // One spring step toward the target reaches 0.61; the darken's alpha reads it to the nearest 1/43.35.
+    assert!((rig.press_amount(E4) - 0.61).abs() < 0.03);
     rig.app.on_hidden();
     assert_eq!(rig.take(), ["NoteOn 1 52 20", "NoteOff 1 52"]);
     rig.frame(vec![]);
-    let fading = rig.key_level(E4);
+    let fading = rig.press_amount(E4);
     assert!(fading < 0.8, "{fading}");
     rig.drag_to(F4);
     assert_eq!(rig.take(), Vec::<String>::new());
-    assert!(rig.key_level(E4) < fading);
-    assert_eq!(rig.key_level(F4), 0.0);
+    assert!(rig.press_amount(E4) < fading);
+    assert_eq!(rig.press_amount(F4), 0.0);
     rig.release(F4);
     rig.press(E4);
     assert_eq!(rig.take(), ["NoteOn 1 52 20"]);
-    assert!(rig.key_level(E4) > 0.9);
+    // One spring step again, from rest: it reaches 0.61, not 0.9.
+    assert!(rig.press_amount(E4) > 0.5);
 }
 
 #[test]
@@ -3410,9 +3439,10 @@ mod samples {
                 ["My Recordings", "Take"]
             );
             // The hex pad shows the folder (shrunk to fit its 1.5 r text box) over the file name; the slot's folder is
-            // The file's real one.
-            let pads = rig.texts_in(KEYBOARD);
-            assert!(pads.contains(&"My Recordings".to_owned()), "{pads:?}");
+            // The file's real one. "My Recordings" is too long for the box even shrunk, so the shrink falls back
+            // to truncating it.
+            let pads = rig.texts_in(pads_area());
+            assert!(pads.contains(&"My Re...ings".to_owned()), "{pads:?}");
             assert_eq!(pads.iter().filter(|t| *t == "Take").count(), 1);
             assert_eq!(rig.kit().slots[4].folder, "My Recordings");
             assert_eq!(rig.kit().slots[4].file.custom_pad_name, "");
@@ -3446,7 +3476,7 @@ mod samples {
             assert_eq!(slot.file.custom_pad_name, "Mine");
             assert_eq!(slot.name, before.slots[1].name);
             assert_eq!(header_lines(&mut rig, view(grid), 1), ["Mine"]);
-            let pads = rig.texts_in(KEYBOARD);
+            let pads = rig.texts_in(pads_area());
             assert!(pads.contains(&"Snare".to_owned()) && pads.contains(&"Snare 01".to_owned()));
             assert!(!pads.contains(&"Mine".to_owned()));
             // The prompt starts from the custom name: the field shows it, as the header does.
@@ -3721,7 +3751,14 @@ mod editors {
             rig.click_id(egui::Id::new(("clip_button", 4_usize)));
             rig.frame(vec![]);
             assert_eq!(shown(&rig), (view, Some(first(row, 0))));
-            assert!(rig.painted("SOLO CLIP"), "{view:?}");
+            // The transport is icons-only, so no "SOLO CLIP" caption is painted; the button is there by its
+            // response.
+            assert!(
+                rig.ctx
+                    .read_response(egui::Id::new(("transport", "SOLO CLIP")))
+                    .is_some(),
+                "{view:?}"
+            );
             rig.click_text_button("SOLO CLIP");
             assert_eq!(rig.app.preview, Some(first(row, 0)), "{view:?}");
             rig.click_text_button("SOLO CLIP");
@@ -3944,14 +3981,17 @@ fn the_step_views_swing_popup_marks_its_frames_and_holds_undo_under_it() {
 }
 
 #[test]
-fn a_keys_area_0_tall_hides_the_pads_and_a_press_there_plays_nothing() {
-    // A 4.75 U panel with the strip open: K = 4.75 − 1.75 − 3 = 0, which hides the key content. The pads would be drawn
-    // below the panel otherwise.
+fn a_panel_too_short_for_the_open_strip_closes_the_strip_and_keeps_the_pads() {
+    // The strip closes itself once the panel is too short for it to fit (panel.rs): opening it raises the panel
+    // so the strip fits, and shrinking the panel below that removes the overlay — the app never holds the strip
+    // open on a panel too short for it, so the keys area keeps room (K = 4.75 − 1.75 − 0 = 3 U) and the pads
+    // stay drawn and playable. The K = 0 hiding is the geometry's rule (keyboard_settings.rs), covered there.
     let mut rig = Rig::new();
     rig.app.add_default_drums(0);
-    // Opened on a panel with keys, the strip keeps its size; then the panel is set.
+    // Opened on a panel with keys, the strip raises the panel so it fits.
     rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
     rig.frame(vec![]);
+    assert!(rig.app.main_screen.strip_open);
     rig.app.settings.preferred_kbd_size = 4.75;
     // Pads: 6-point paths under the bar (the keyboard-settings icon's keys are 6-point paths too).
     let under_bar = 540.0 - (4.75 - 1.75) * U;
@@ -3967,10 +4007,21 @@ fn a_keys_area_0_tall_hides_the_pads_and_a_press_there_plays_nothing() {
         rig.frame(vec![]);
     }
     assert_eq!(rig.app.main_screen.panel, Some(4.75 * U));
-    assert_eq!(hexes(&rig), 0);
+    // Too short for the strip: the overlay is gone and the strip is closed.
+    assert!(
+        !rig.app
+            .nav
+            .overlays
+            .iter()
+            .any(|o| matches!(o, Overlay::KeyboardSettings)),
+        "the strip closes"
+    );
+    assert!(!rig.app.main_screen.strip_open);
+    // The keys area has room, so the pads are drawn and a press plays pad 0.
+    assert!(hexes(&rig) >= drums::PAD_COUNT, "{}", hexes(&rig));
     rig.take();
     rig.click(pos2(pad(0).x, 539.5));
-    assert_eq!(rig.take(), Vec::<String>::new());
+    assert_eq!(rig.take(), ["NoteOn 1 48 127", "NoteOff 1 48"]);
     // A hair taller (K > 0): they are laid out again, below the screen's bottom.
     rig.app.settings.preferred_kbd_size = 4.8;
     for _ in 0..10 {
@@ -4032,11 +4083,14 @@ fn the_keyboard_panel_is_the_background_with_the_body_image_behind_the_piano_and
         // The background covers the panel; no controlFill does (the panel is the background + the body image).
         assert!(rig.rects(bg).contains(&panel), "{what}");
         assert!(!rig.rects(control).contains(&panel), "{what}");
-        // The body image: the one mesh as wide as the panel, its top the panel's top (chassis-aligned).
+        // The body image: the one mesh at `image_rect` for the black body — its transparent margins run past
+        // the panel (its top is above the panel's, its width wider than it), the chassis-aligned backdrop
+        // behind the keys and pads.
+        let want = crate::ui::midi_body::image_rect(panel, crate::ui::midi_body::MidiBody::Black);
         let body = (rig.out.shapes.iter()).any(|s| match &s.shape {
             Shape::Mesh(mesh) => {
                 let b = mesh.calc_bounds();
-                b.top() == panel.top() && b.width() == panel.width()
+                b.top() == want.top() && b.width() == want.width()
             }
             _ => false,
         });
@@ -4064,7 +4118,9 @@ fn the_keyboard_panel_is_the_background_with_the_body_image_behind_the_piano_and
 }
 
 /// The channel's key range spans its instrument modules' `ADD1` ranges; a key is in range when it passes the
-/// scale test and that range. Two instruments at 52…53 and 60…62 make 52 … 62.
+/// scale test and that range. Two instruments at 52…53 and 60…62 make 52 … 62. The keys show the range by
+/// label alone — every white key is ivory, every black key its dark base — so with key names on, an in-range
+/// white key is named and an out-of-range one is not.
 #[test]
 fn the_keys_outside_the_span_of_the_channels_instrument_ranges_are_disabled() {
     let mut rig = Rig::with_synth();
@@ -4073,24 +4129,27 @@ fn the_keys_outside_the_span_of_the_channels_instrument_ranges_are_disabled() {
     (rack.modules[0].file.key_low, rack.modules[0].file.key_high) = (52, 53);
     (second.file.key_low, second.file.key_high) = (60, 62);
     rack.modules.push(second);
+    rig.app.settings.key_names = true;
     rig.frame(vec![]);
-    let on_top = |at: Pos2| {
-        (rig.out.shapes.iter().rev()).find_map(|s| match &s.shape {
-            Shape::Rect(r) if r.rect.contains(at) => Some(r.fill),
-            _ => None,
-        })
+    // A white key's rect, from its index among the white keys: the view starts at white key 28 (C, MIDI 48)
+    // at the key area's left edge, 19 white keys across it.
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
+    let regions = Regions::sized(screen, crate::ui::keyboard_settings::PANEL_H * U, &m);
+    let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
+    let keys = crate::ui::midi_body::key_rect(panel, crate::ui::midi_body::MidiBody::Black);
+    let white_w = keys.width() / 19.0;
+    let white = |n: f32| {
+        Rect::from_min_max(
+            pos2(keys.left() + (n - 28.0) * white_w, keys.top()),
+            pos2(keys.left() + (n - 27.0) * white_w, keys.bottom()),
+        )
     };
-    let colors = &rig.app.theme.colors;
-    let (white, black_off) = (
-        colors.white_key.to_color32(),
-        colors.black_key_disabled.to_color32(),
-    );
-    // E4 (52) and D5 (62) are in range, low on their keys; D#4 (51) and D#5 (63), high on theirs, are not.
-    assert_eq!(on_top(E4), Some(white));
-    assert_eq!(on_top(pos2(17.0 * U, LOW)), Some(white));
-    let high = KEYS_TOP + 0.3 * (540.0 - KEYS_TOP);
-    assert_eq!(on_top(pos2(4.0 * U, high)), Some(black_off));
-    assert_eq!(on_top(pos2(18.0 * U, high)), Some(black_off));
+    // E (52) is the 30th white key, D (62) the 36th; D (50) the 29th, E (64) the 37th.
+    assert!(rig.texts_in(white(30.0)).contains(&"E".to_owned()));
+    assert!(rig.texts_in(white(36.0)).contains(&"D".to_owned()));
+    assert!(rig.texts_in(white(29.0)).is_empty());
+    assert!(rig.texts_in(white(37.0)).is_empty());
 }
 
 // ---- The drum graph lane's spacer ----
@@ -4355,7 +4414,7 @@ fn clear_and_fill_are_changes() {
 fn generate_writes_chords_and_a_melody_into_the_rolls_clip_in_one_undo_step() {
     let mut rig = Rig::with_drums_and_synth();
     rig.click(OUTSIDE);
-    let generate = egui::Id::new(("transport", "generate"));
+    let generate = roll("generate tab");
     assert!(
         rig.ctx.read_response(generate).is_none(),
         "the playlist has none"
@@ -4407,7 +4466,7 @@ fn the_generate_panels_dropdowns_open_one_at_a_time_and_a_tap_outside_closes_it(
         let layer = egui::LayerId::new(egui::Order::Foreground, id);
         rig.ctx.memory(|m| m.areas().visible_last_frame(&layer))
     };
-    rig.click_id(egui::Id::new(("transport", "generate")));
+    rig.click_id(roll("generate tab"));
     rig.frame(vec![]);
     let rect = rig
         .ctx
@@ -4461,7 +4520,7 @@ fn generates_bars_grow_the_clip_in_one_undo_step_and_cancel_restores_it() {
     };
     let panel = roll("generate");
     let four_bars = |rig: &mut Rig| {
-        rig.click_id(egui::Id::new(("transport", "generate")));
+        rig.click_id(roll("generate tab"));
         rig.frame(vec![]);
         rig.click_id(panel.with("bars"));
         for _ in 0..30 {
@@ -4507,7 +4566,7 @@ fn play_and_space_play_and_stop_under_the_generate_panel_which_stays_open() {
     rig.slide_split();
     let layer = egui::LayerId::new(egui::Order::Foreground, roll("generate"));
     let open = |rig: &Rig| rig.ctx.memory(|m| m.areas().visible_last_frame(&layer));
-    rig.click_id(egui::Id::new(("transport", "generate")));
+    rig.click_id(roll("generate tab"));
     rig.frame(vec![]);
     assert!(open(&rig));
     rig.click(PLAY);

@@ -24,9 +24,9 @@ impl Rig {
         self.frame(vec![typed(at, pressed, Modifiers::NONE)]);
     }
 
-    /// How far the last frame drew the white key at `at` (above its marker strip) from `whiteKey` toward the keyboard
-    /// channel's colour: its press amount p, 0 … 1, on the sum of the three channels' distances. The last rect drawn
-    /// there is the key's overpaint.
+    /// The white key at `at`'s press amount p, 0 … 1: a pressed key darkens with `rgba(28,22,16,.17)` at full
+    /// press, its alpha scaled by p, so the last rect drawn there is the darken overlay while p > 0 and the ivory
+    /// base (opaque) once it has faded. The overlay's alpha, over the full-press 0.17 × 255, is p.
     pub(super) fn key_level(&self, at: Pos2) -> f32 {
         let fill = (self.out.shapes.iter().rev())
             .find_map(|s| match &s.shape {
@@ -34,18 +34,18 @@ impl Rig {
                 _ => None,
             })
             .expect("a key there");
-        let white = self.app.theme.colors.white_key.to_color32();
-        let hue = (self.app.song.channels.get(self.app.selected_channel)).map_or(0.0, |c| c.hue);
-        let channel = crate::theme::channel_color(hue, &self.app.theme).to_color32();
-        let d = |a: egui::Color32, b: egui::Color32| {
-            (0..3).map(|i| f32::from(a[i].abs_diff(b[i]))).sum::<f32>()
-        };
-        d(fill, white) / d(channel, white)
+        if fill.a() == 255 {
+            0.0
+        } else {
+            f32::from(fill.a()) / (0.17 * 255.0)
+        }
     }
 }
 
-/// C4 (MIDI 48), the leftmost white key, low on it.
-const C4: Pos2 = pos2(U, LOW);
+/// C4 (MIDI 48), the leftmost white key, low on it: two white keys left of E4. D4 (MIDI 50), the next white key:
+/// one left of E4.
+const C4: Pos2 = pos2(E4.x - 2.0 * (F4.x - E4.x), LOW);
+const D4: Pos2 = pos2(E4.x - (F4.x - E4.x), LOW);
 
 #[test]
 fn a_typed_key_plays_on_the_current_channel_at_07_and_its_release_ends_it() {
@@ -288,19 +288,22 @@ fn the_piano_lights_a_typed_note_and_fades_it_after_its_release() {
     let asked = rig.out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     assert_eq!(asked, std::time::Duration::ZERO);
     rig.frame(vec![]);
+    // One lit frame on the press spring (stiffness 1150, damping 46): p ≈ 0.61, alpha 27 over 0.17 × 255.
     assert!(
-        (rig.key_level(C4) - 0.9).abs() < 0.01,
+        (rig.key_level(C4) - 0.62).abs() < 0.01,
         "{}",
         rig.key_level(C4)
     );
     rig.frame(vec![]);
-    assert!((rig.key_level(C4) - 0.99).abs() < 0.01);
+    // A second: p ≈ 0.91, alpha 40.
+    assert!((rig.key_level(C4) - 0.92).abs() < 0.01);
     rig.type_key(Key::Z, false);
     rig.frame(vec![]);
     let fading = rig.key_level(C4);
-    assert!(fading < 0.99 && fading > 0.5, "{fading}");
+    // One frame into the release: p ≈ 0.39, alpha 17 — fallen below half, still lit.
+    assert!(fading < 0.5 && fading > 0.25, "{fading}");
     // D (50) stays dark.
-    assert!(rig.key_level(pos2(3.0 * U, LOW)).abs() < 0.01);
+    assert!(rig.key_level(D4).abs() < 0.01);
 }
 
 #[test]

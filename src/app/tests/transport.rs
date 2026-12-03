@@ -708,7 +708,7 @@ fn the_key_that_starts_playback_keeps_sounding() {
         rendered(&mut rig);
         match typed {
             true => rig.type_key(egui::Key::Z, true),
-            false => rig.press(pos2(2.5 * U, LOW)),
+            false => rig.press(E4),
         }
         assert!(rig.playing(), "typed {typed}: started in the press's frame");
         let log = rig.transport();

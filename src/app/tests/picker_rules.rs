@@ -221,8 +221,11 @@ fn a_key_held_on_the_channel_elsewhere_lights_held_on_its_pickers_keys() {
         rig.frame(vec![]);
     }
     let press = Id::new(PICKER).with("keys").with("press");
-    let press = rig.ctx.data(|d| d.get_temp::<[f32; 128]>(press));
-    assert_eq!(press.map(|p| (p[48], p[50])), Some((1.0, 0.0)));
+    // The keys keep (press, velocity) per note for the press spring, not the press alone.
+    let press = rig
+        .ctx
+        .data(|d| d.get_temp::<([f32; 128], [f32; 128])>(press));
+    assert_eq!(press.map(|(p, _)| (p[48], p[50])), Some((1.0, 0.0)));
 }
 
 #[test]

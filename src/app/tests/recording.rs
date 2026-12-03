@@ -985,33 +985,50 @@ fn drum_hits(rig: &Rig) -> Vec<Vec<(u32, u32, u8, f64)>> {
         .collect()
 }
 
+/// Raises the panel to the drum tests' 8 U and lets it settle: the pads' first row is below the default
+/// 5 U panel, and an 8 U panel brings it on screen (the panel takes a few frames to grow).
+fn raise_panel(rig: &mut Rig) {
+    rig.app.settings.preferred_kbd_size = 8.0;
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+}
+
 /// [`rec_rig`] with the Drums channel (1) current, its pads in the keyboard band, the stopped playhead at beat 5.
 fn drum_rig() -> Rig {
     let mut rig = rec_rig(false);
+    // The transport holes move up with the panel, so the tests below arm and play through their ids, not
+    // the 5 U `REC` / `PLAY` places.
+    raise_panel(&mut rig);
     rig.app.selected_channel = 1;
     rig.rec.0.borrow_mut().tick = 5 * BEAT;
     rig.frame(vec![]);
     rig
 }
 
+/// Pad `i`'s centre on the drum tests' raised panel ([`drum_rig`]).
+fn drum_pad(i: usize) -> Pos2 {
+    super::editor_wiring::pad_in(8.0, i)
+}
+
 #[test]
 fn pad_hits_while_recording_go_to_a_new_notes_lane_with_their_held_length_in_one_undo_step() {
     let mut rig = drum_rig();
     // Not recording: a hit only plays.
-    rig.click(pad_centre(0));
+    rig.click(drum_pad(0));
     assert!(rig.take().contains(&"NoteOn 1 48 127".to_owned()));
     assert_eq!(drum_hits(&rig), Vec::<Vec<_>>::new());
     let (undos, lanes) = (rig.undo_steps(), rig.app.song.channels[1].lanes.len());
     // The take starts at beat 5: its clip at floor(5/4)·4 = 4.
-    rig.click(REC);
-    rig.click(PLAY);
+    rig.click_id(egui::Id::new(("transport", "REC")));
+    rig.click_id(egui::Id::new(("transport", "play")));
     rig.rec.0.borrow_mut().tick = 6 * BEAT;
-    rig.press(pad_centre(0));
+    rig.press(drum_pad(0));
     rig.rec.0.borrow_mut().tick = 6 * BEAT + BEAT / 2;
-    rig.release(pad_centre(0));
+    rig.release(drum_pad(0));
     // A tap: released as soon as pressed, so the shortest length.
     rig.rec.0.borrow_mut().tick = 7 * BEAT;
-    rig.click(pad_centre(1));
+    rig.click(drum_pad(1));
     let (four, ppq) = (4 * PPQ, PPQ);
     assert_eq!(
         drum_hits(&rig),
@@ -1023,7 +1040,7 @@ fn pad_hits_while_recording_go_to_a_new_notes_lane_with_their_held_length_in_one
     assert_eq!(ch.lanes[1].grid, crate::song::DrumGrid::Notes);
     // Stop: the engine gets the hits with no re-sync (a note take only adds them), and the take is one undo step.
     rig.take();
-    rig.click(PLAY);
+    rig.click_id(egui::Id::new(("transport", "play")));
     let log = rig.take();
     let quiet = "ReplaceSong adopting no-resync".to_owned();
     assert!(log.contains(&quiet), "{log:?}");
@@ -1046,10 +1063,10 @@ fn a_drum_take_reuses_the_first_notes_lane_with_no_clip_at_its_start() {
     ch.lanes[1].add_clip(2 * PPQ, 4.0);
     rig.app.song_edited(SongEdit::Final, 0);
     let lanes = rig.app.song.channels[1].lanes.len();
-    rig.click(REC);
-    rig.click(PLAY);
+    rig.click_id(egui::Id::new(("transport", "REC")));
+    rig.click_id(egui::Id::new(("transport", "play")));
     rig.rec.0.borrow_mut().tick = 5 * BEAT + BEAT / 4;
-    rig.click(pad_centre(2));
+    rig.click(drum_pad(2));
     assert_eq!(rig.app.song.channels[1].lanes.len(), lanes, "no new lane");
     let (four, ppq) = (4 * PPQ, PPQ);
     assert_eq!(
@@ -1059,13 +1076,16 @@ fn a_drum_take_reuses_the_first_notes_lane_with_no_clip_at_its_start() {
 }
 
 /// The level ring around pad `pad` (its centre, size r + 2·ceil(U/16), seen at trunc(1.5 size)/√2): its fill.
+/// The ring is drawn around the pad's centre on the raised panel, at r from the grid over the pads' area there —
+/// not the keyboard band's, whose shorter area gives a smaller r.
 fn glow(rig: &Rig, pad: usize) -> egui::Color32 {
-    let r = crate::ui::drums::pad_grid(
-        egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0)),
-        1170.0,
-        U,
-    )
-    .r;
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
+    let area = crate::ui::keyboard_settings::pads_rect(
+        crate::ui::main_screen::Regions::sized(screen, 8.0 * U, &m).window,
+        &m,
+    );
+    let r = crate::ui::drums::pad_grid(area, 1170.0, U).r;
     (rig.out.shapes.iter())
         .find_map(|s| match &s.shape {
             egui::Shape::Path(p) if p.points.len() == 6 => {
@@ -1076,7 +1096,7 @@ fn glow(rig: &Rig, pad: usize) -> egui::Color32 {
                     / 6.0;
                 let top = p.points.iter().map(|q| q.y).fold(f32::INFINITY, f32::min);
                 let visible = (1.5 * (r + 4.0)).trunc() * std::f32::consts::FRAC_1_SQRT_2;
-                ((centre.to_pos2() - pad_centre(pad)).length() <= 1.0
+                ((centre.to_pos2() - drum_pad(pad)).length() <= 1.0
                     && (centre.y - top - visible).abs() < 0.5)
                     .then_some(p.fill)
             }
@@ -1094,11 +1114,11 @@ fn a_hit_on_a_rearranged_pad_records_its_slots_row_and_that_pad_glows() {
     let kit = rig.app.song.channels[1].drum_kit.as_mut().unwrap();
     kit.file.pads.swap(0, 4);
     let id = kit.slots[0].file.id;
-    rig.click(REC);
-    rig.click(PLAY);
+    rig.click_id(egui::Id::new(("transport", "REC")));
+    rig.click_id(egui::Id::new(("transport", "play")));
     rig.take();
     rig.rec.0.borrow_mut().tick = 6 * BEAT;
-    rig.click(pad_centre(4));
+    rig.click(drum_pad(4));
     assert!(rig.take().contains(&"NoteOn 1 48 127".to_owned()));
     let (four, ppq) = (4 * PPQ, PPQ);
     assert_eq!(
@@ -1132,11 +1152,12 @@ fn a_pad_hit_during_the_count_in_records_nothing_and_starts_no_take() {
     // The take starts when the count-in ends: a hit during it neither records nor sets the take's start.
     let mut rig = rec_rig(true);
     rig.app.selected_channel = 1;
+    raise_panel(&mut rig);
     rig.frame(vec![]);
-    rig.click(REC);
-    rig.click(PLAY);
+    rig.click_id(egui::Id::new(("transport", "REC")));
+    rig.click_id(egui::Id::new(("transport", "play")));
     assert!(rig.app.audio.counting_in());
-    rig.click(pad_centre(0));
+    rig.click(drum_pad(0));
     assert!(
         rig.take().contains(&"NoteOn 1 48 127".to_owned()),
         "it plays"
@@ -1149,7 +1170,7 @@ fn a_pad_hit_during_the_count_in_records_nothing_and_starts_no_take() {
     rig.frame(vec![]);
     assert!(!rig.app.audio.counting_in());
     rig.rec.0.borrow_mut().tick = 9 * BEAT;
-    rig.click(pad_centre(1));
+    rig.click(drum_pad(1));
     // Its clip is at the take's start rounded down (beat 4), not at the count-in's beat 0.
     assert_eq!(drum_hits(&rig), [vec![(4 * PPQ, 5 * PPQ, 1, 0.01)]]);
 }
@@ -1224,7 +1245,9 @@ fn an_armed_touched_key_starts_playback_and_records_its_note_as_held_in_one_undo
         panic!("{lane:?}")
     };
     assert_eq!((start, pos, key, len), (4 * PPQ, PPQ + 3, 52, 1.5));
-    assert!(velocity > 200, "the keyboard's own velocity: {velocity}");
+    // The keyboard's own velocity, not the typed keys' 0.7 (178): the press at E4's LOW sits
+    // (523.7 − 476.7) / 298.2 of the way down its key, trunc(255 · 0.158) = 40.
+    assert_eq!(velocity, 40, "the keyboard's own velocity");
     rig.click(PLAY);
     assert_eq!(rig.undo_steps(), undos + 1, "one take, one undo step");
 }

@@ -432,7 +432,9 @@ mod tests {
     fn the_popup_stands_on_the_button_centred_on_it() {
         let mut rig = Rig::new(menu_items(None, None, &[]));
         let r = rig.popup_rect().unwrap();
-        assert_eq!(r.bottom(), BUTTON.top());
+        // Centred on the button, then clamped inside the screen: 320 tall centred on y 468 would run to 628,
+        // past the 540-tall screen, so it sits at the screen's bottom instead of on the button's top.
+        assert_eq!(r.bottom(), SCREEN.bottom());
         assert!((r.center().x - BUTTON.center().x).abs() <= 1.0, "{r:?}");
         // Eight rows of 1.25 U.
         assert_eq!(r.height(), 8.0 * 40.0);

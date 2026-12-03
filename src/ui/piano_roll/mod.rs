@@ -343,6 +343,9 @@ pub struct PianoRoll {
     /// The clip the Generate panel opened on, as it was then, and its lane: the panel's preview is in it meanwhile
     /// ([`Self::audition`]).
     generate_from: Option<(usize, Clip)>,
+    /// The graph lane's tab and the GENERATE tab as the last frame drew them: the grid's taps must not land on
+    /// them (they sit inside the grid's rect, and the grid would add a note under a tap on them).
+    tabs: [Rect; 2],
 }
 
 /// A touch on the grid (module docs). Outside a touch, the selection is the one showing.
@@ -485,6 +488,7 @@ impl PianoRoll {
             knob: PlayheadKnob::default(),
             recording: false,
             generate_from: None,
+            tabs: [Rect::NOTHING; 2],
         }
     }
 
@@ -860,6 +864,9 @@ impl PianoRoll {
             left..=m.round_px(left + m.u(graph_lane::TAB_W)),
             graph_tab.top()..=graph_tab.bottom(),
         );
+        // Remember where the tabs are, so the grid's taps skip them next frame: they sit inside the grid's
+        // rect, and a tap on one must not also drop a note there.
+        self.tabs = [graph_tab, gen_tab];
         let generate = ui.interact(gen_tab, id.with("generate tab"), Sense::click());
         crate::ui::tooltip::tip(ui, gen_tab, "Generate", None);
         graph_lane::paint_tab(
@@ -1201,12 +1208,15 @@ impl PianoRoll {
         self.quiet &= self.selected.contains(&true);
 
         // Touch-down: on a note or a handle the edit starts at once; on empty grid the touch waits to be decided.
+        // A press on the graph lane's tab or the GENERATE tab is theirs, not the grid's: the tabs sit inside the
+        // grid's rect, and the grid would otherwise drop a note under the tap.
         if pressed
             && down
             && !multi
             && response.is_pointer_button_down_on()
             && matches!(self.gesture, Gesture::Idle)
             && let Some(at) = pos
+            && !self.tabs.iter().any(|t| t.contains(at))
         {
             if crate::keymap::held(ui.ctx(), "editorSelect") {
                 // The keymap's `editorSelect` (Ctrl/Cmd held): a marquee at once,

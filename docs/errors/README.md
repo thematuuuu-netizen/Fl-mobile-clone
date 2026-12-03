@@ -28,6 +28,7 @@ Markdown-only and follow the entry format below.
 | [`03-android-build.md`](03-android-build.md) | Android APK builds: the `android-test-build` workflow, HTTP 413, manual trigger, run numbers. |
 | [`04-push-and-access.md`](04-push-and-access.md) | Pushing to GitHub: 404 on the owner name, 403 on workflow files, the approval card. |
 | [`05-local-toolchain.md`](05-local-toolchain.md) | Building locally on a weak machine: no Rust toolchain, OOM, the sparse clone and its missing vendor files. |
+| [`06-runtime-bugs.md`](06-runtime-bugs.md) | Bugs in the app's runtime behaviour, caught by the test suite (not by the compiler). |
 
 ## Entry format
 

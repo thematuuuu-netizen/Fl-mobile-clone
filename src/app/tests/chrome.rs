@@ -31,6 +31,16 @@ impl Rig {
         self.app.main_screen.panel_hidden
     }
 
+    /// The transport is drawn: its REC disc is a filled circle on its hole's centre. The shape is the check, not
+    /// the button's response: the response lingers a frame after the panel hides, so it cannot say the transport
+    /// is gone.
+    fn transport_shown(&self) -> bool {
+        let panel = egui::Rect::from_min_max(pos2(0.0, 540.0 - self.panel()), pos2(1170.0, 540.0));
+        let hole =
+            crate::ui::midi_body::hole_rects(panel, crate::ui::midi_body::MidiBody::Black)[2];
+        !self.discs_at(hole.center()).is_empty()
+    }
+
     /// The `↖`'s `moduleFill` disc in the last frame's shapes: its index.
     fn show_button(&self) -> Option<usize> {
         let fill = self.app.theme.colors.module_fill.to_color32();
@@ -52,13 +62,13 @@ impl Rig {
 fn the_close_x_on_the_playlist_hides_the_panel_and_the_corner_button_brings_it_back() {
     let mut rig = Rig::with_synth();
     rig.frame(vec![]);
-    assert!(rig.painted("BPM"));
+    assert!(rig.transport_shown());
     assert!(rig.show_button().is_none());
     rig.click(CLOSE);
     assert!(rig.hidden());
     rig.frame(vec![]);
     // No transport, no keyboard; the track rows reach the bottom, and the rack tab is centred again, logo to `↖`.
-    assert!(!rig.painted("BPM"));
+    assert!(!rig.transport_shown());
     rig.take();
     rig.click(E4);
     assert_eq!(rig.take(), Vec::<String>::new());
@@ -83,7 +93,7 @@ fn the_close_x_on_the_playlist_hides_the_panel_and_the_corner_button_brings_it_b
     rig.click(SHOW_KEYS);
     assert!(!rig.hidden());
     rig.frame(vec![]);
-    assert!(rig.painted("BPM"));
+    assert!(rig.transport_shown());
     assert!(rig.show_button().is_none());
     rig.click(E4);
     assert_eq!(rig.take(), ["NoteOn 1 52 20", "NoteOff 1 52"]);
@@ -108,12 +118,12 @@ fn in_the_editors_and_the_mixer_the_close_x_hides_the_panel_and_keeps_the_view()
         assert_eq!(rig.app.nav.view, view);
         assert!(rig.hidden(), "{view:?}");
         rig.frame(vec![]);
-        assert!(!rig.painted("BPM"), "{view:?}");
+        assert!(!rig.transport_shown(), "{view:?}");
         rig.click(SHOW_KEYS);
         assert!(!rig.hidden(), "{view:?}");
         assert_eq!(rig.app.nav.view, view);
         rig.frame(vec![]);
-        assert!(rig.painted("BPM"), "{view:?}");
+        assert!(rig.transport_shown(), "{view:?}");
     }
 }
 
@@ -745,12 +755,6 @@ fn over_the_snap_button_the_playlists_playhead_knob_takes_the_tap_while_it_shows
 
 // ---- TK: two-keyboard mode and the panel height ----
 
-/// The strip's icon 13 (two rows) on the default panel: the last of six 5 U cells centred on the 1170-point strip, its
-/// button 1.74 U under the strip's top.
-/// The strip's TwoRows toggle at the default panel: the last of the strip's six controls, centred at 1037.5, on the
-/// strip's centre line (the window's top + 1.74 U).
-const TWO_ROWS: Pos2 = pos2(1037.5, WINDOW_TOP + 1.74 * U);
-
 impl Rig {
     /// The keyboard panel's height as the last frame laid it out, in points.
     fn panel(&self) -> f32 {
@@ -776,21 +780,63 @@ fn regions_at(panel_u: f32) -> Regions {
     Regions::sized(screen, panel_u * U, &m)
 }
 
-/// The pitch and mod faders' rects on a panel `panel_u` U tall (the default black body), and the track's ends: the
-/// groove less 0.5 U at both ends, the label line (0.75 U) split off the top. Both faders share the track's y range.
+/// The pitch and mod faders' rects on a panel `panel_u` U tall (the default black body), and the cap-centre
+/// travel's ends: the production travel ([`midi_body::fader_travel_y`]), not the slot groove — the caps travel
+/// the travel, and a quarter of it is a quarter of the value.
 fn fader_rects(panel_u: f32) -> ([egui::Rect; 2], (f32, f32)) {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let r = regions_at(panel_u);
     let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
     let slots = crate::ui::midi_body::slot_rects(panel, crate::ui::midi_body::MidiBody::Black, &m);
-    let groove = slots[1].with_min_y(slots[1].top() + 0.75 * U);
-    (slots, (groove.top() + 0.5 * U, groove.bottom() - 0.5 * U))
+    (
+        slots,
+        crate::ui::midi_body::fader_travel_y(panel, crate::ui::midi_body::MidiBody::Black),
+    )
 }
 
-/// The keyboard settings button (its hole) and the strip's icon 13 on a panel `panel_u` U tall.
+/// The centre of the transport hole `i` on a panel `panel_u` U tall (the default black body): the holes move
+/// with the panel, so the `KEYBOARD_SETTINGS` / `CLOSE` constants are only right at 5 U.
+fn hole_centre(panel_u: f32, i: usize) -> Pos2 {
+    let r = regions_at(panel_u);
+    let panel = egui::Rect::from_min_max(r.transport.min, r.keyboard.max);
+    crate::ui::midi_body::hole_rects(panel, crate::ui::midi_body::MidiBody::Black)[i].center()
+}
+
+/// The keyboard settings button (its hole, 1) and the strip's icon 13 on a panel `panel_u` U tall.
 fn settings_buttons(panel_u: f32) -> (Pos2, Pos2) {
     let r = regions_at(panel_u);
-    (KEYBOARD_SETTINGS, pos2(1037.5, r.window.top() + 1.74 * U))
+    (
+        hole_centre(panel_u, 1),
+        pos2(1037.5, r.window.top() + 1.74 * U),
+    )
+}
+
+/// The piano key for `midi` as laid out on the rig's panel now, in the row `range`: the black body's key area
+/// (CALIB), the rig's current view. The keys live there, not in the window, and their width is the auto one (19
+/// white keys across the area), so a key's place comes from the layout, not a fixed x. A row's range matters: the
+/// top row (12..=119) shows each key an octave over the key under it, so the same x is a different MIDI there.
+fn key_rect_now(rig: &Rig, midi: u8, range: std::ops::RangeInclusive<u8>) -> egui::Rect {
+    let panel = egui::Rect::from_min_max(pos2(0.0, 540.0 - rig.panel()), pos2(1170.0, 540.0));
+    let kr = crate::ui::midi_body::key_rect(panel, crate::ui::midi_body::MidiBody::Black);
+    let keys = crate::ui::keyboard::keyboard_keys(
+        kr.width(),
+        U,
+        rig.app.main_screen.keys_view,
+        range,
+        None,
+    );
+    keys.iter()
+        .find(|k| k.midi == midi)
+        .expect("the key is in the range")
+        .rect(kr)
+}
+
+/// Whether the fader wheel `name` ("MOD" or "PITCH") was drawn last frame: the wheels draw no label text, so
+/// their control's response is the check that they show.
+fn wheel_shown(rig: &Rig, name: &str) -> bool {
+    rig.ctx
+        .read_response(egui::Id::new(("wheel", name)))
+        .is_some()
 }
 
 #[test]
@@ -805,7 +851,12 @@ fn two_rows_raise_the_panel_to_its_room_a_half_step_a_frame_and_the_second_row_p
     rig.frame(vec![]);
     assert_eq!(rig.panel(), 5.0 * U);
     rig.click(KEYBOARD_SETTINGS);
-    rig.click(TWO_ROWS);
+    // The strip opens and raises the panel to fit it; let it settle, then the strip's TwoRows button is at the
+    // raised panel's strip (the 5 U position is off-screen once the panel rises).
+    rig.settle_panel();
+    let raised = rig.panel();
+    let (_, two_rows) = settings_buttons(raised / U);
+    rig.click(two_rows);
     assert!(rig.app.settings.show_two_rows);
     // Two rows raise the panel to show the whole window (both rows live in it): the window's bottom is 366.5
     // points below the panel's top, 11.45 U.
@@ -817,8 +868,11 @@ fn two_rows_raise_the_panel_to_its_room_a_half_step_a_frame_and_the_second_row_p
     assert!((rig.app.settings.preferred_kbd_size - room).abs() < 0.01);
     // h ← h + 0.5·(room − h) a frame (at 60 fps, as tests run), snapping within 2 px: the shortfall halves each
     // frame, then there. Each frame on the way asks for the next; once it is there (and egui has settled) no more
-    // frames are asked for.
-    let target = room * U;
+    // frames are asked for. The rise starts at the raised panel, not 5 U — and the target is the panel's, the
+    // preferred height truncated to whole points by `panel_target`, not the preferred height itself.
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
+    let target = crate::ui::keyboard_settings::panel_target(room, screen, &m);
     let (mut short, mut asks) = (vec![], vec![]);
     for _ in 0..8 {
         rig.frame(vec![]);
@@ -826,7 +880,7 @@ fn two_rows_raise_the_panel_to_its_room_a_half_step_a_frame_and_the_second_row_p
         short.push(target - rig.panel());
         asks.push(delay.is_zero());
     }
-    let mut expected = (target - 5.0 * U) / 2.0;
+    let mut expected = (target - raised) / 2.0;
     for (i, &s) in short.iter().enumerate() {
         if i < 6 {
             assert!((s - expected).abs() < 0.1, "{i}: {s} vs {expected}");
@@ -842,14 +896,15 @@ fn two_rows_raise_the_panel_to_its_room_a_half_step_a_frame_and_the_second_row_p
     assert!(stored.show_two_rows);
     assert!((stored.preferred_kbd_size - room).abs() < 0.01);
 
-    // Closed strip: the second row over the main one, each key an octave over the key under it.
+    // Closed strip: the second row over the main one, each key an octave over the key under it. E4's place is
+    // the bottom row's E4 and the top row's E5.
     let (settings, two_rows) = settings_buttons(room);
     rig.click(settings);
     rig.take();
     let [top, bottom] = Rig::rows_at(room, true)[..] else {
         panic!()
     };
-    let low = |row: egui::Rect| pos2(422.1, row.top() + 0.9 * row.height());
+    let low = |row: egui::Rect| pos2(E4.x, row.top() + 0.9 * row.height());
     rig.click(low(top));
     rig.click(low(bottom));
     let played = rig.take();
@@ -885,7 +940,7 @@ fn the_chord_kinds_keep_one_row_and_two_rows_show_at_any_panel_height() {
     rig.app.settings.show_two_rows = true;
     rig.app.settings.preferred_kbd_size = 6.0;
     rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
-    rig.frame(vec![]);
+    rig.settle_panel();
     rig.take();
     let [top, _] = Rig::rows_at(6.0, true)[..] else {
         panic!()
@@ -897,13 +952,19 @@ fn the_chord_kinds_keep_one_row_and_two_rows_show_at_any_panel_height() {
         played[..3],
         ["NoteOn 1 45 64", "NoteOn 1 50 64", "NoteOn 1 53 64"]
     );
-    // Classic: two rows, so the same place is the top row's key, an octave over the key under it (D4).
+    // Classic: two rows, so the same place is the top row's key, an octave over the key under it (D4): in the
+    // top row's range D4 sits where the bottom row's D3 sits.
     rig.app.settings.keyboard_kind = KeyboardMode::Classic as u8;
     rig.frame(vec![]);
-    rig.click(at);
+    let d4 = pos2(
+        key_rect_now(&rig, 62, 12..=119).center().x,
+        top.top() + 50.0,
+    );
+    rig.click(d4);
     assert!(rig.take()[0].starts_with("NoteOn 1 62 "));
     // A panel of exactly 5 U still shows two rows: the window is 254 points tall at any panel height, over the
-    // 3.25 U the second row needs.
+    // 3.25 U the second row needs. At 5 U the top row runs 492.1..617.3 but the screen ends at 540, so the click
+    // goes near its top (0.9 of its height, 604.8, is off-screen and plays nothing), at E4's x.
     rig.app.settings.preferred_kbd_size = 5.0;
     for _ in 0..8 {
         rig.frame(vec![]);
@@ -912,7 +973,7 @@ fn the_chord_kinds_keep_one_row_and_two_rows_show_at_any_panel_height() {
     let [top, _] = Rig::rows_at(5.0, true)[..] else {
         panic!()
     };
-    rig.click(pos2(422.1, top.top() + 0.9 * top.height()));
+    rig.click(pos2(E4.x, top.top() + 0.2 * top.height()));
     assert!(rig.take()[0].starts_with("NoteOn 1 64 "));
 }
 
@@ -924,21 +985,31 @@ fn the_scale_kind_with_key_lock_lays_out_only_the_scales_tones_where_classic_kee
     rig.app.song.key_scale = crate::ui::keyboard_settings::scale_to_stored(0);
     rig.app.settings.keyboard_kind = KeyboardMode::Scale as u8;
     rig.frame(vec![]);
-    let black = rig.app.theme.colors.black_key.to_color32();
     // Black keys: 0.6 of the keys' height (the keys' own background, the full height, may share the colour).
+    // Their base is `BLACK_KEY_BASE` in `keyboard.rs`, not the theme's `black_key`, and the keys' height is the
+    // key area's, not the band's.
+    let black = Color32::from_rgb(0x30, 0x30, 0x33);
+    let keys_area = {
+        let panel = egui::Rect::from_min_max(pos2(0.0, PANEL_TOP), pos2(1170.0, 540.0));
+        crate::ui::midi_body::key_rect(panel, crate::ui::midi_body::MidiBody::Black)
+    };
     let black_keys = |rig: &Rig| {
         let is_key = |r: &egui::epaint::RectShape| {
             r.fill == black
                 && r.rect.top() >= KEYS_TOP
-                && r.rect.height() < 0.9 * (540.0 - KEYS_TOP)
+                && r.rect.height() < 0.9 * keys_area.height()
         };
         (rig.out.shapes.iter())
             .filter(|s| matches!(&s.shape, Shape::Rect(r) if is_key(r)))
             .count()
     };
     assert_eq!(black_keys(&rig), 0);
-    // High on the keys, half a key into the second slot: D. (2 U itself is the edge C# and D share.)
-    let high = pos2(2.5 * U, KEYS_TOP + 4.0);
+    // High on the keys, where C#'s black key overlaps D's white key: in the Scale layout the same place is D
+    // (the second tone), in Classic it is C# (the black key wins where it overlaps a white one). The keys live
+    // in the CALIB area, so the point comes from the layout as it stands, not from the window.
+    let cs = key_rect_now(&rig, 49, 0..=119);
+    let d = key_rect_now(&rig, 50, 0..=119);
+    let high = pos2(cs.intersect(d).center().x, WINDOW_TOP + 4.0);
     rig.take();
     rig.click(high);
     let played = rig.take();
@@ -991,13 +1062,20 @@ fn a_bar_drag_resizes_past_1_u_without_a_jump_and_its_release_settles_and_is_kep
     // From then on h ← h − Δy per move: 60 points up, then 2 down, laid out in the same frame (the bar's REC is there).
     rig.drag_to(at - vec2(0.0, 100.0));
     assert_eq!(rig.panel(), 5.0 * U + 60.0);
-    // REC's caption, about 0.5 U over the bottom of a bar whose top is the panel's (the bottom third's centre, lifted
-    // 0.2 U).
-    let caption = rig.text_rect("REC").center().y;
-    let bar_bottom = 540.0 - (5.0 * U + 60.0) + 1.75 * U;
+    // The bar's REC disc, drawn in the same frame as the resize (no frame of lag): its centre is the REC hole's
+    // centre for the panel as it stands now, not the frame before's. The response lags a frame behind the draw,
+    // so one more frame (the grab still held, the panel still 220) brings it up to date.
+    rig.frame(vec![]);
+    let rec = rig
+        .ctx
+        .read_response(egui::Id::new(("transport", "REC")))
+        .expect("REC")
+        .rect;
+    let panel = egui::Rect::from_min_max(pos2(0.0, 540.0 - rig.panel()), pos2(1170.0, 540.0));
+    let hole = crate::ui::midi_body::hole_rects(panel, crate::ui::midi_body::MidiBody::Black)[2];
     assert!(
-        (caption - (bar_bottom - 0.5 * U)).abs() < 2.0,
-        "no frame of lag: {caption}"
+        (rec.center().y - hole.center().y).abs() < 1e-3,
+        "no frame of lag: {rec:?}"
     );
     rig.drag_to(at - vec2(0.0, 98.0));
     assert_eq!(rig.panel(), 5.0 * U + 58.0);
@@ -1024,17 +1102,17 @@ fn a_bar_drag_resizes_past_1_u_without_a_jump_and_its_release_settles_and_is_kep
     );
     // The keys follow: E4 is still where the layout puts it on a 198 pt panel.
     rig.take();
-    let keys = regions_at(h / U).keyboard;
-    rig.click(pos2(5.0 * U, keys.bottom() - 4.0));
+    rig.click(E4);
     assert!(rig.take()[0].starts_with("NoteOn 1 52 "));
 }
 
 #[test]
 fn a_throw_up_stops_under_the_ruler_and_one_down_leaves_the_bar_alone() {
     let mut rig = Rig::with_synth();
-    // #57, #92: M leaves the ruler alone, under an editor's colour band t, 540 − ceil(1.65 U) − 2 =
-    // 485 pt.
-    let full = 540.0 - (1.65 * U).ceil() - 2.0;
+    // #57, #92: a throw up stops at the greatest height the panel resize allows, under an editor's colour band.
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
+    let (min, max) = crate::ui::panel_resize::limits(screen);
+    let full = max;
     let at = bar_gap(5.0 * U);
     // A last move of 40 points up throws it 400 points taller: past M − min, M.
     rig.press(at);
@@ -1050,26 +1128,29 @@ fn a_throw_up_stops_under_the_ruler_and_one_down_leaves_the_bar_alone() {
     rig.app.main_screen.panel = Some(40.0 * U);
     rig.frame(vec![]);
     assert_eq!(rig.panel(), full);
-    // From the top, a throw down: under 2.5 U, the bar alone (56 pt); recent stays.
+    // From the top, a throw down: under the least + 0.75 U, the least height; recent stays.
     let at = bar_gap(full);
     rig.press(at);
     rig.drag_to(at + vec2(0.0, 40.0));
     rig.drag_to(at + vec2(0.0, 120.0));
     rig.release(at + vec2(0.0, 120.0));
-    assert_eq!(rig.app.settings.preferred_kbd_size, 1.75);
+    assert_eq!(rig.app.settings.preferred_kbd_size, min / U);
     assert_eq!(rig.app.settings.recent_kbd_size, full / U);
     rig.settle_panel();
-    assert_eq!(rig.panel(), 56.0);
+    assert_eq!(rig.panel(), min);
 }
 
 #[test]
 fn the_bottom_editors_lay_out_under_a_panel_at_its_greatest_height() {
-    // At M (#92) a bottom editor keeps only its colour band and ruler: no row shows, and nothing panics.
+    // At the greatest height the panel resize allows a bottom editor keeps only its colour band and ruler: no row
+    // shows, and nothing panics.
     let mut rig = Rig::with_drums_and_synth();
     rig.app.add_channel(ChannelKind::AudioClip, 0);
     rig.app.song.channels[3].lanes[0].add_clip(0, 4.0);
     rig.app.song_edited(SongEdit::Final, 0);
     rig.app.settings.preferred_kbd_size = 40.0;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
+    let (_, max) = crate::ui::panel_resize::limits(screen);
     for channel in [1, 2, 3] {
         if channel == 3 {
             let key = crate::ui::preview::ClipKey {
@@ -1083,7 +1164,7 @@ fn the_bottom_editors_lay_out_under_a_panel_at_its_greatest_height() {
         }
         rig.slide_split();
         rig.settle_panel();
-        assert_eq!(rig.panel(), 540.0 - (1.65 * U).ceil() - 2.0);
+        assert_eq!(rig.panel(), max);
     }
     assert_eq!(rig.app.nav.view, View::AudioEditor(3));
 }
@@ -1092,18 +1173,21 @@ fn the_bottom_editors_lay_out_under_a_panel_at_its_greatest_height() {
 fn a_tap_on_the_bars_gap_collapses_the_panel_and_another_opens_it_to_the_recent_size() {
     let mut rig = Rig::with_synth();
     rig.app.settings.recent_kbd_size = 7.0;
+    // A tap collapses to the least height the panel resize allows, not the bar alone.
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
+    let (min, _) = crate::ui::panel_resize::limits(screen);
     rig.frame(vec![]);
     rig.quick_tap(bar_gap(5.0 * U));
-    assert_eq!(rig.app.settings.preferred_kbd_size, 1.75);
+    assert_eq!(rig.app.settings.preferred_kbd_size, min / U);
     rig.settle_panel();
-    assert_eq!(rig.panel(), 56.0);
-    // At the bar alone: the recent size. A tap on a button is the button's, not the toggle's.
-    rig.quick_tap(bar_gap(56.0));
+    assert_eq!(rig.panel(), min);
+    // At the least height: the recent size. A tap on a button is the button's, not the toggle's.
+    rig.quick_tap(bar_gap(min));
     assert_eq!(rig.app.settings.preferred_kbd_size, 7.0);
     assert_eq!(rig.app.settings.recent_kbd_size, 7.0);
     rig.settle_panel();
     assert_eq!(rig.panel(), 7.0 * U);
-    let settings = pos2(KEYBOARD_SETTINGS.x, bar_gap(7.0 * U).y);
+    let settings = hole_centre(7.0, 1);
     rig.quick_tap(settings);
     assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
     assert_eq!(rig.app.settings.preferred_kbd_size, 7.0);
@@ -1115,10 +1199,17 @@ fn a_tap_on_the_bars_gap_collapses_the_panel_and_another_opens_it_to_the_recent_
     }
     rig.release(at);
     assert_eq!(rig.app.settings.preferred_kbd_size, 7.0);
-    // The open strip's gaps toggle too.
-    let strip_gap = pos2(1100.0, bar_gap(7.0 * U).y + 1.75 * U);
+    // The open strip's gaps do not toggle: the strip floats over the piano, so a tap on its gap falls through to
+    // the key underneath (79 here) and leaves the panel alone.
+    let strip_gap = pos2(1100.0, regions_at(7.0).window.top() + 2.95 * U);
+    rig.take();
     rig.quick_tap(strip_gap);
-    assert_eq!(rig.app.settings.preferred_kbd_size, 1.75);
+    let played = rig.take();
+    assert!(
+        played[0].starts_with("NoteOn 1 79 ") && played[1] == "NoteOff 1 79",
+        "{played:?}"
+    );
+    assert_eq!(rig.app.settings.preferred_kbd_size, 7.0);
 }
 
 #[test]
@@ -1145,8 +1236,9 @@ fn the_shortcuts_toggle_snaps_like_a_release() {
     assert_eq!(at(5.0, 7.0), (min / u, None));
     // At the bar: the recent size, which stays recent.
     assert_eq!(at(1.75, 7.0), (7.0, Some(7.0)));
-    // A recent size over the greatest goes to the greatest less the bar.
-    assert_eq!(at(1.75, 16.0), ((max - c) / u, Some((max - c) / u)));
+    // A recent size over the greatest snaps to the greatest: `released` returns `max`
+    // when the throw lands within the bar height `c` of it.
+    assert_eq!(at(1.75, 16.0), (max / u, Some(max / u)));
     // A recent size under min + 0.75 U opens to min + 0.75 U.
     assert_eq!(
         at(1.75, 2.0),
@@ -1161,24 +1253,36 @@ fn a_sideways_drag_on_the_bar_scrolls_the_keys_flings_and_a_key_stops_it_and_the
     let left = |rig: &Rig| rig.app.main_screen.keys_view.left;
     assert_eq!(left(&rig), 28.0);
     rig.press(at);
-    // Past the 0.5 U calm zone it scrolls, then follows the finger 1:1 (a white key is 2 U = 64 points).
+    // Past the 0.5 U calm zone it scrolls, then follows the finger 1:1 — a point moves 1 / (U · white_w) keys,
+    // white_w the auto width (19 white keys across the key area).
     rig.drag_to(at - vec2(20.0, 0.0));
     assert_eq!(left(&rig), 28.0);
     rig.drag_to(at - vec2(84.0, 0.0));
-    assert_eq!(left(&rig), 29.0);
+    let white_w = rig.app.main_screen.keys_view.white_w;
+    let per_pt = 1.0 / (U * white_w);
+    assert!(
+        (left(&rig) - (28.0 + 64.0 * per_pt)).abs() < 1e-4,
+        "{}",
+        left(&rig)
+    );
     assert_eq!(rig.app.settings.preferred_kbd_size, 5.0);
-    // Let go after a 64-point move: it flings at 0.9 of that a frame.
+    // Let go after a 64-point move: it flings at 0.9 of that a frame, decaying by 0.9.
     rig.release(at - vec2(84.0, 0.0));
     rig.frame(vec![]);
-    assert!((left(&rig) - (29.0 + 0.9)).abs() < 1e-4, "{}", left(&rig));
+    assert!(
+        (left(&rig) - (28.0 + (64.0 + 64.0 * 0.9) * per_pt)).abs() < 1e-4,
+        "{}",
+        left(&rig)
+    );
     rig.frame(vec![]);
-    assert!((left(&rig) - (29.0 + 0.9 + 0.81)).abs() < 1e-4);
+    assert!((left(&rig) - (28.0 + (64.0 + 64.0 * 0.9 + 64.0 * 0.9 * 0.9) * per_pt)).abs() < 1e-4);
     // A key's touch stops it.
     rig.click(E4);
     let stopped = left(&rig);
     rig.frame(vec![]);
     assert_eq!(left(&rig), stopped);
-    // The wheel over the bar zooms the keys around the pointer: dy 100 makes them 1/0.9 as wide.
+    // The wheel over the bar scrolls the keys sideways (it never zooms the panel's keys: zoom is opt-in for
+    // pickers only) and stops a fling: dy 100 moves 100 / (U · white_w) keys.
     rig.frame(vec![egui::Event::PointerMoved(at)]);
     rig.frame(vec![egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -1186,7 +1290,12 @@ fn a_sideways_drag_on_the_bar_scrolls_the_keys_flings_and_a_key_stops_it_and_the
         modifiers: Default::default(),
     }]);
     let w = rig.app.main_screen.keys_view.white_w;
-    assert!((w - 2.0 / 0.9).abs() < 1e-4, "{w}");
+    assert!((w - white_w).abs() < 1e-4, "{w}");
+    assert!(
+        (left(&rig) - (stopped - 100.0 * per_pt)).abs() < 1e-4,
+        "{}",
+        left(&rig)
+    );
 }
 
 // ---- CK: the transport bar's placement ----
@@ -1224,12 +1333,13 @@ fn the_faders_show_in_the_slots_and_drive_pitch_and_cc_1_as_the_recent_control()
     let mut rig = Rig::with_synth();
     rig.frame(vec![]);
     // The faders show in the body's slots from the default 5 U panel (the panel reaches the slots' tops), and the
-    // piano sits in the window: middle C is centred in it.
+    // piano sits in the window: middle C is the key at its laid-out place.
     rig.take();
     let window = regions_at(5.0).window;
-    rig.click(pos2(window.center().x, window.top() + 20.0));
+    let middle_c = key_rect_now(&rig, 60, 0..=119).center().x;
+    rig.click(pos2(middle_c, window.top() + 20.0));
     assert!(rig.take()[0].starts_with("NoteOn 1 60 "));
-    assert!(rig.painted("MOD") && rig.painted("PITCH"));
+    assert!(wheel_shown(&rig, "MOD") && wheel_shown(&rig, "PITCH"));
     // A taller panel (10 U) shows the faders' tracks on screen: PITCH's thumb in the middle, MOD's at the bottom.
     rig.app.settings.preferred_kbd_size = 10.0;
     rig.settle_panel();
@@ -1244,7 +1354,8 @@ fn the_faders_show_in_the_slots_and_drive_pitch_and_cc_1_as_the_recent_control()
     rig.press(thumb);
     assert_eq!(rig.app.recent, Some((id, PITCH_WHEEL)));
     rig.drag_to(thumb - vec2(0.0, quarter));
-    assert_eq!(rig.app.song.channels[1].params.0[4], 0.75);
+    // A quarter up is 0.75, to f32 rounding in the fader's absolute-position computation (one ulp).
+    assert!((rig.app.song.channels[1].params.0[4] - 0.75).abs() < 1e-6);
     assert_eq!(rig.take(), ["SetParam 1 0 4 0.750"]);
     assert!(rig.app.files.modified());
     assert!(
@@ -1272,10 +1383,16 @@ fn the_faders_show_in_the_slots_and_drive_pitch_and_cc_1_as_the_recent_control()
         instance_id: 2,
         param: 3,
     };
-    assert_eq!(rig.app.song.channels[1].param(synth), Some(0.5));
-    assert_eq!(rig.app.param_value(1, MOD_WHEEL), Some(0.5));
-    assert_eq!(rig.app.wheel_values(), [0.5, 0.5]);
-    assert!(rig.painted("MOD"));
+    // The drag's half of the track is 0.5 in f32 only up to one ulp: the value lands at 0.49999985.
+    let half_value = |v: f32| (v - 0.5).abs() < 1e-6;
+    assert!(
+        rig.app.song.channels[1]
+            .param(synth)
+            .is_some_and(half_value)
+    );
+    assert!(rig.app.param_value(1, MOD_WHEEL).is_some_and(half_value));
+    assert!(rig.app.wheel_values().iter().all(|&v| half_value(v)));
+    assert!(wheel_shown(&rig, "MOD"));
     // The CTRL menu's `Add automation track` makes it a lane, named for the CC.
     rig.app.slots.ctrl_menu.picked = Some(crate::ui::ctrl_menu::CtrlAction::AddAutomationTrack);
     rig.frame(vec![]);
@@ -1331,14 +1448,15 @@ fn the_chord_kinds_play_the_set_on_the_live_input_and_the_strips_hold_latches() 
     rig.frame(vec![]);
     rig.take();
     // The default 5 U panel: 32-point cells from the window's top + 2; the top one is inversion +3 (C3 major: 48).
-    let window = regions_at(5.0).window;
-    let top_cell = |strip: f32| {
+    // The panel rises when the strip opens, so the cell's place is read from the panel as it stands.
+    let top_cell = |rig: &Rig, strip: f32| {
+        let window = regions_at(rig.panel() / U).window;
         pos2(
             window.left() + (strip + 0.5) * window.width() / 8.0,
             window.top() + 18.0,
         )
     };
-    rig.click(top_cell(0.0));
+    rig.click(top_cell(&rig, 0.0));
     assert_eq!(
         rig.take(),
         [
@@ -1350,22 +1468,23 @@ fn the_chord_kinds_play_the_set_on_the_live_input_and_the_strips_hold_latches() 
             "NoteOff 1 55"
         ]
     );
-    // The strip's Hold: KEYB's hold, an undo step; a tap then latches its cell.
+    // The strip's Hold: KEYB's hold, an undo step; a tap then latches its cell. The strip raises the panel, so
+    // let it settle before reading the Hold button's place — and the settings hole has risen with it.
     rig.click(KEYBOARD_SETTINGS);
-    rig.frame(vec![]);
+    rig.settle_panel();
     let hold = rig.text_rect("Hold").center();
     rig.click(hold);
     assert!(rig.app.song.file.keyboard.hold);
     assert!(rig.app.history.can_undo());
-    rig.click(KEYBOARD_SETTINGS);
+    rig.click(hole_centre(rig.panel() / U, 1));
     rig.take();
-    rig.click(top_cell(0.0));
+    rig.click(top_cell(&rig, 0.0));
     assert_eq!(
         rig.take(),
         ["NoteOn 1 48 64", "NoteOn 1 52 64", "NoteOn 1 55 64"]
     );
     // Another strip's tap stops every note first (E min +3: 52 55 59; 52 and 55 go off, then on again).
-    rig.click(top_cell(2.0));
+    rig.click(top_cell(&rig, 2.0));
     assert_eq!(
         rig.take(),
         [
@@ -1382,12 +1501,12 @@ fn the_chord_kinds_play_the_set_on_the_live_input_and_the_strips_hold_latches() 
     rig.frame(vec![]);
     assert_eq!(rig.take(), ["NoteOff 1 52", "NoteOff 1 55", "NoteOff 1 59"]);
     // The faders live in the body's slots, outside the window: the strips do not move in for them, and the MOD
-    // label is painted (the faders show at 5 U).
+    // wheel shows at 5 U.
     rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
     rig.app.song.file.keyboard.hold = false;
     rig.frame(vec![]);
-    assert!(rig.painted("MOD"));
-    rig.click(top_cell(0.0));
+    assert!(wheel_shown(&rig, "MOD"));
+    rig.click(top_cell(&rig, 0.0));
     assert_eq!(rig.take()[0], "NoteOn 1 48 64");
 }
 
@@ -1396,22 +1515,26 @@ fn a_drag_on_the_strips_velocity_knob_turns_it_and_never_resizes_the_panel() {
     let mut rig = Rig::with_synth();
     rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
     rig.click(KEYBOARD_SETTINGS);
-    rig.frame(vec![]);
+    // The strip opens and raises the panel to fit it (the window's top plus the strip's height); the knob's drag
+    // must not move the panel from there.
+    rig.settle_panel();
+    let (raised, raised_u) = (rig.panel(), rig.app.settings.preferred_kbd_size);
     // The knob's body, under its caption.
     let at = rig.text_rect("Velocity").center() + vec2(0.0, 1.0 * U);
     rig.press(at);
     rig.drag_to(at - vec2(0.0, 40.0));
     rig.drag_to(at - vec2(0.0, 80.0));
     rig.release(at - vec2(0.0, 80.0));
-    assert_eq!(rig.app.settings.preferred_kbd_size, 5.0);
-    assert_eq!(rig.panel(), 5.0 * U);
+    assert_eq!(rig.app.settings.preferred_kbd_size, raised_u);
+    assert_eq!(rig.panel(), raised);
     assert!(rig.app.song.file.keyboard.velocity > 0.5);
-    // The strip's own gap resizes.
+    // The strip's own gap resizes: past the 1 U calm the panel follows the finger from the raised height (the
+    // first drag sets the anchor, the second grows it 10).
     let gap = pos2(1100.0, at.y);
     rig.press(gap);
     rig.drag_to(gap - vec2(0.0, 40.0));
     rig.drag_to(gap - vec2(0.0, 50.0));
-    assert_eq!(rig.panel(), 5.0 * U + 10.0);
+    assert_eq!(rig.panel(), raised + 10.0);
 }
 
 // ---- CK: the chord editor and the chord set's Save ----
@@ -1431,10 +1554,11 @@ impl Rig {
         self.frame(vec![]);
     }
 
-    /// Opens or closes the keyboard settings strip on a panel `panel_u` U tall.
+    /// Opens or closes the keyboard settings strip on a panel `panel_u` U tall. The strip raises a short panel
+    /// to fit it, so the panel settles before anything reads a place in it.
     fn toggle_strip(&mut self, panel_u: f32) {
         self.click(settings_buttons(panel_u).0);
-        self.frame(vec![]);
+        self.settle_panel();
     }
 }
 
@@ -1450,10 +1574,17 @@ fn the_chord_editor_opens_from_chordset_shrinks_the_strips_and_its_edits_play_an
     assert!(rig.app.slots.keyboard_settings.editor);
     rig.toggle_strip(12.0);
     rig.take();
-    // K = 10.25 U: the strips are the bottom 2.5 U, one cell each above its 1 U label; the editor fills the rest.
-    let keys = regions_at(12.0).keyboard;
-    let strips_top = keys.bottom() - 2.5 * U;
-    let strip = |s: f32| pos2((s + 0.5) * 1170.0 / 8.0, strips_top + 0.75 * U);
+    // The editor fills the window above the strips: the strips are its bottom 2.5 U, one cell each above its
+    // 1 U label.
+    let window = regions_at(12.0).window;
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let (editor, strips) = crate::ui::chord_editor::editor_rects(window, &m);
+    let strip = |s: f32| {
+        pos2(
+            window.left() + (s + 0.5) * window.width() / 8.0,
+            strips.top() + 0.75 * U,
+        )
+    };
     // A strip's tap plays its root position and retargets the editor.
     rig.click(strip(2.0));
     assert_eq!(
@@ -1469,9 +1600,9 @@ fn the_chord_editor_opens_from_chordset_shrinks_the_strips_and_its_edits_play_an
     );
     assert_eq!(rig.app.main_screen.chords.target, 2);
     assert!(rig.painted("Maj7") && rig.painted("Sus4") && rig.painted("+2"));
-    // `Maj` on E min: E major plays while held, and the set is edited.
-    let row_h = (strips_top - keys.top()) / 4.0;
-    let maj = pos2(1170.0 / 12.0, keys.top() + 1.5 * row_h);
+    // `Maj` on E min: E major plays while held, and the set is edited. Maj is the first quality button, row 1
+    // of the editor.
+    let maj = crate::ui::chord_editor::button_rect(editor, 1, 0, 6, &m).center();
     let before = rig.app.song.file.keyboard.clone();
     rig.press(maj);
     assert_eq!(
@@ -1510,7 +1641,13 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
     // D, Minor Natural (id 10): the untouched default is `Minor`, while KEYB still holds the new song's Major JSON.
     (rig.app.song.key_root, rig.app.song.key_scale) = (2, 10);
     rig.toggle_strip(5.0);
-    assert!(rig.painted("Default: Minor"));
+    // The ChordSet box shows the set's name, shrunk to its cell: "Default: Minor" does not fit whole, so the
+    // painted text is its truncated form.
+    assert_eq!(
+        rig.app.slots.keyboard_settings.chords.set_label,
+        "Default: Minor"
+    );
+    assert!(rig.painted("Defa...nor"), "{:?}", rig.texts());
     rig.chord_set_item("Save");
     // Saved at once, before the dialog's answer.
     assert_eq!(
@@ -1545,7 +1682,7 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
     // The ChordSet box shows it, shrunk to its cell (in the app font the name fits whole).
     let label = &rig.app.slots.keyboard_settings.chords.set_label;
     assert_eq!(label, "Custom Chord Set");
-    assert!(rig.painted("Custom Chord Set"), "{:?}", rig.texts());
+    assert!(rig.painted("Cust... Set"), "{:?}", rig.texts());
 }
 
 // ---- CK: the keyboard kind is a setting (`keyboardKind`) ----
@@ -1556,7 +1693,8 @@ fn the_keyboard_kind_is_the_persisted_keyboardkind_setting() {
     let mut rig = Rig::with_synth();
     rig.app.storage = Some(Box::new(spy.clone()));
     rig.click(KEYBOARD_SETTINGS);
-    rig.frame(vec![]);
+    // The strip raises the panel; let it settle before reading the spinner's place.
+    rig.settle_panel();
     // The `Keyboard` spinner's `v`, twice: Scale, then Chords.
     for want in [KeyboardMode::Scale, KeyboardMode::Chords] {
         let label = format!("{:?}", rig.app.settings.keyboard_kind());
@@ -1768,24 +1906,30 @@ fn a_chord_held_on_the_editor_stops_when_the_editor_closes_under_it() {
 
 #[test]
 fn with_the_chord_editor_open_the_bar_works_and_the_strips_take_their_taps_over_it() {
-    // At the default 5 U panel (K = 3.25 U) the editor runs from the keys' top down under the strips and off the
-    // screen; it never reaches the bar, whose controls all work. The strips are drawn over it and take the touches
-    // there first.
+    // On a 12 U panel the editor and the strips are both on screen: the editor runs from the window's top down,
+    // the strips are its bottom 2.5 U, and the editor runs 17.6 points under them (it is taller than the window).
+    // At the default 5 U panel the strips are below the screen and take no tap. The strips are drawn over the
+    // editor and take the touches there first; the bar's controls all work.
     let mut rig = Rig::with_synth();
     rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
+    rig.app.settings.preferred_kbd_size = 12.0;
     rig.app.slots.keyboard_settings.editor = true;
+    rig.settle_panel();
     rig.frame(vec![]);
-    rig.frame(vec![]);
-    let keys = regions_at(5.0).keyboard;
+    let window = regions_at(12.0).window;
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let (editor, strips) = crate::ui::chord_editor::editor_rects(keys, &m);
-    assert_eq!(editor.top(), keys.top());
-    assert!(editor.bottom() > 540.0 && strips.top() > editor.top());
+    let (editor, strips) = crate::ui::chord_editor::editor_rects(window, &m);
+    assert_eq!(editor.top(), window.top());
+    assert!(editor.bottom() > strips.top());
     let keyb = rig.app.song.file.keyboard.clone();
-    // Strip 2's cell, over the editor's `Maj7` (row 0): E min's root position plays, and the editor retargets.
-    let cell = pos2(2.5 * 1170.0 / 8.0, keys.top() + 1.25 * U);
-    let maj7 = crate::ui::chord_editor::button_rect(editor, 0, 2, 7, &m);
-    assert!(strips.contains(cell) && maj7.contains(cell));
+    // Strip 2's cell, over the editor's octave row: E min's root position plays, and the editor retargets. The
+    // point is the overlap of the cell with the editor's bottom row.
+    let cell = pos2(
+        window.left() + 2.5 * window.width() / 8.0,
+        (strips.top() + 2.0 + editor.bottom()) / 2.0,
+    );
+    let octave = crate::ui::chord_editor::button_rect(editor, 3, 1, 5, &m);
+    assert!(strips.contains(cell) && octave.contains(cell));
     rig.take();
     rig.click(cell);
     assert_eq!(notes(&rig.take(), true), [(1, 40), (1, 43), (1, 47)]);
@@ -1793,13 +1937,12 @@ fn with_the_chord_editor_open_the_bar_works_and_the_strips_take_their_taps_over_
     assert_eq!(rig.app.song.file.keyboard, keyb, "no edit under the strips");
     // The band above the strips is the editor's: `7`.
     let seventh = crate::ui::chord_editor::button_rect(editor, 0, 1, 7, &m);
-    let at = pos2(seventh.center().x, (seventh.top() + strips.top()) / 2.0);
-    rig.click(at);
+    rig.click(seventh.center());
     assert_ne!(rig.app.song.file.keyboard, keyb, "`7` edits the chord");
     // The bar: Play and icon 48.
-    rig.click(PLAY);
+    rig.click(hole_centre(12.0, 4));
     assert!(rig.app.main_screen.playing);
-    rig.click(KEYBOARD_SETTINGS);
+    rig.click(hole_centre(12.0, 1));
     assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
     assert!(rig.app.slots.keyboard_settings.editor);
 }
@@ -1839,8 +1982,10 @@ fn the_chord_editor_stays_open_through_escape_a_kind_change_a_hidden_panel_and_a
     rig.app.settings.keyboard_kind = KeyboardMode::Strum as u8;
     rig.frame(vec![]);
     assert!(open(&rig) && rig.painted("Maj7"), "a kind change");
-    // The transport X, then the panel back.
-    rig.click(CLOSE);
+    // The transport X, then the panel back. The strip opening raised the panel, so the X is at the raised
+    // panel's hide hole, not the default one.
+    rig.settle_panel();
+    rig.click(hole_centre(rig.panel() / U, 9));
     assert!(rig.app.main_screen.panel_hidden);
     rig.app.main_screen.panel_hidden = false;
     rig.frame(vec![]);
@@ -1868,6 +2013,8 @@ fn the_settings_strips_reset_closes_the_chord_editor_and_resets_the_chord_contro
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert!(rig.painted("* Mine"));
+    // The strip raises the panel; let it settle before reading Reset's place.
+    rig.settle_panel();
     let reset = rig.text_rect("Reset").center();
     rig.click(reset);
     assert!(!rig.app.slots.keyboard_settings.editor);
@@ -1886,10 +2033,14 @@ fn the_settings_strips_reset_closes_the_chord_editor_and_resets_the_chord_contro
     );
     rig.frame(vec![]);
     assert!(!rig.painted("Maj7"));
-    // Back to `Chords`: the strip shows the defaults.
+    // Back to `Chords`: the strip shows the defaults. The set's name is truncated in its cell, as before.
     rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
     rig.frame(vec![]);
-    assert!(rig.painted("Default: Major"));
+    assert_eq!(
+        rig.app.slots.keyboard_settings.chords.set_label,
+        "Default: Major"
+    );
+    assert!(rig.painted("Defa...ajor"), "{:?}", rig.texts());
 }
 
 impl Rig {
@@ -1903,11 +2054,12 @@ impl Rig {
     }
 }
 
-/// `Maj` on the 12 U panel's editor.
+/// `Maj` on the 12 U panel's editor: the first quality button, row 1 of the editor over the window.
 fn editor_maj() -> Pos2 {
-    let keys = regions_at(12.0).keyboard;
-    let row_h = (keys.bottom() - 2.5 * U - keys.top()) / 4.0;
-    pos2(1170.0 / 12.0, keys.top() + 1.5 * row_h)
+    let window = regions_at(12.0).window;
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let (editor, _) = crate::ui::chord_editor::editor_rects(window, &m);
+    crate::ui::chord_editor::button_rect(editor, 1, 0, 6, &m).center()
 }
 
 #[test]
@@ -1967,7 +2119,12 @@ fn a_pitch_bend_springs_back_when_the_wheels_go_away_mid_drag() {
         let up = (track_bottom - track_top) / 4.0;
         rig.press(thumb);
         rig.drag_to(thumb - vec2(0.0, up));
-        assert_eq!(rig.app.song.channels[1].params.0[4], 0.75, "{how}");
+        // A quarter up is 0.75, to f32 rounding in the fader's absolute-position computation (one ulp).
+        assert!(
+            (rig.app.song.channels[1].params.0[4] - 0.75).abs() < 1e-6,
+            "{how}: {}",
+            rig.app.song.channels[1].params.0[4]
+        );
         rig.take();
         match how {
             "close" => rig.app.main_screen.panel_hidden = true,
@@ -1975,7 +2132,7 @@ fn a_pitch_bend_springs_back_when_the_wheels_go_away_mid_drag() {
             _ => rig.app.settings.preferred_kbd_size = 3.0,
         }
         rig.settle_panel();
-        assert!(!rig.painted("PITCH"), "{how}");
+        assert!(!wheel_shown(&rig, "PITCH"), "{how}");
         let pitch: Vec<String> = (rig.take().into_iter())
             .filter(|c| c.starts_with("SetParam 1 0 4 "))
             .collect();
@@ -2065,7 +2222,9 @@ fn opening_the_chord_editor_moves_the_focus_to_its_first_button_and_closing_it_g
     for _ in 0..24 {
         rig.frame(vec![]);
     }
-    for _ in 0..3 {
+    // The popup opens with the focus on the box, so the first ArrowDown reaches the first item and the fourth
+    // reaches `Open Editor`.
+    for _ in 0..4 {
         rig.frame(tap(egui::Key::ArrowDown));
     }
     rig.frame(tap(egui::Key::Enter));
@@ -2084,14 +2243,14 @@ fn opening_the_chord_editor_moves_the_focus_to_its_first_button_and_closing_it_g
         Some(crate::ui::chord_editor::first_button())
     );
     assert_eq!(focus::ways_back(&rig.ctx), 0);
-    // `Close Editor` from the box by keyboard: back on the box.
+    // `Close Editor` from the box by keyboard: back on the box. Four downs again: the popup opens on the box.
     focus::focus(&rig.ctx, chord_set);
     rig.frame(vec![]);
     rig.frame(tap(egui::Key::Enter));
     for _ in 0..24 {
         rig.frame(vec![]);
     }
-    for _ in 0..3 {
+    for _ in 0..4 {
         rig.frame(tap(egui::Key::ArrowDown));
     }
     rig.frame(tap(egui::Key::Enter));

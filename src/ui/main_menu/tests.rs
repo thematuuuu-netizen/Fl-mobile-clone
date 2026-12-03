@@ -1072,34 +1072,38 @@ fn the_tab_row_has_equal_cells_and_labels_centred_in_them_shortened_in_the_middl
         assert_eq!(l.header.height(), 1.75 * u, "{case}");
         assert_eq!(l.tabs.height(), 1.25 * u, "{case}");
         assert_eq!(l.tabs.x_range(), l.panel.x_range(), "{case}");
-        let cell_w = l.panel.width() / Tab::ALL.len() as f32;
+        // The segmented control: a glass platter centred in the tab row, 1.0 U tall, the panel
+        // less a 0.5 U pad each side; four equal segments across it, one response for the whole
+        // control.
+        let control = Rect::from_center_size(
+            l.tabs.center(),
+            vec2(l.panel.width() - 2.0 * PAD * u, SEGMENTED_H * u),
+        );
+        let response = rig
+            .ctx
+            .read_response(Id::new("main_menu").with("segmented"))
+            .expect("drawn");
+        assert_eq!(response.rect, control, "{case}");
+        let seg_w = control.width() / Tab::ALL.len() as f32;
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let cell = rig
-                .ctx
-                .read_response(Id::new("main_menu").with(("tab", i)))
-                .expect("drawn")
-                .rect;
-            let left = l.tabs.left() + i as f32 * cell_w;
-            let expected = Rect::from_x_y_ranges(left..=left + cell_w, l.tabs.y_range());
-            assert!(
-                (cell.min - expected.min).length() < 0.01
-                    && (cell.max - expected.max).length() < 0.01,
-                "{case}: {tab:?} {cell:?} != {expected:?}"
+            let segment = Rect::from_x_y_ranges(
+                control.left() + i as f32 * seg_w..=control.left() + (i + 1) as f32 * seg_w,
+                control.y_range(),
             );
-            // The label drawn in the cell: whole, or shortened in the middle; centred, inside it.
+            // The label drawn in the segment: whole, or shortened in the middle; centred, inside it.
             let (text, label) = rig
                 .texts()
                 .into_iter()
-                .find(|(_, r)| cell.contains(r.center()))
+                .find(|(_, r)| segment.contains(r.center()))
                 .expect("a label");
             let whole = text == tab.label();
             assert!(whole || text.contains("..."), "{case}: {text}");
             assert!(
-                (label.center().x - cell.center().x).abs() < 0.5,
+                (label.center().x - segment.center().x).abs() < 0.5,
                 "{case}: {tab:?}"
             );
-            assert!(label.width() <= cell.width(), "{case}: {text} {label:?}");
-            // Whole on the 20 U panel; 10 pt `SETTINGS` overflows its 360 px cell at 200 %.
+            assert!(label.width() <= segment.width(), "{case}: {text} {label:?}");
+            // Whole on the 20 U panel; the magnified `SETTINGS` overflows its 360 px cell at 200 %.
             assert!(whole || width != 1170.0, "{case}: {text}");
             assert!(!(whole && width == 360.0 && tab == Tab::Settings), "{case}");
         }
@@ -1721,12 +1725,14 @@ fn hide_and_reset_are_glass_discs_of_radius_0_7_u_with_a_text_label() {
 
 #[test]
 fn the_panel_is_menu_fill_with_a_module_fill_header_and_a_menu_fill_tab_row() {
-    // The body is `menuFill`, the full panel height, behind every page; the header (1.75 U) `moduleFill`; the tab row
-    // (1.25 U) `menuFill`.
+    // The body is `menuFill`, the full panel height, behind every page; the header (1.75 U) `moduleFill`;
+    // the tab row (1.25 U) holds the segmented control: its glass platter and the indicator pill under
+    // the selected tab (SONGS, the first segment), both `glass_fill`, and nothing else.
     let colors = theme_by_id(0).colors;
-    let (menu_fill, module_fill) = (
+    let (menu_fill, module_fill, glass_fill) = (
         colors.menu_fill.to_color32(),
         colors.module_fill.to_color32(),
+        colors.glass_fill().to_color32(),
     );
     for ppp in [1.0, 2.0] {
         let rig = Rig::at_ppp(Tab::Songs, ppp);
@@ -1746,18 +1752,41 @@ fn the_panel_is_menu_fill_with_a_module_fill_header_and_a_menu_fill_tab_row() {
             fills.contains(&(header, module_fill)),
             "ppp {ppp}: the header"
         );
-        // The tab row has no fill of its own: across the panel there is only the body's, behind it.
         let tabs = Rect::from_x_y_ranges(
             panel.x_range(),
             header.bottom()..=header.bottom() + 1.25 * m.u(1.0),
         );
-        for (r, f) in &fills {
-            let across = r.left() >= panel.left() - 0.01 && r.width() > 0.9 * panel.width();
-            assert!(
-                !(across && r.intersects(tabs) && *r != panel && *r != header),
-                "ppp {ppp}: a fill {r:?} {f:?} in the tab row"
-            );
-        }
+        // The platter: centred in the tab row, the panel less a 0.5 U pad each side, 1.0 U tall.
+        let control = Rect::from_center_size(
+            tabs.center(),
+            vec2(panel.width() - 2.0 * m.u(PAD), m.u(SEGMENTED_H)),
+        );
+        // The pill: the first segment's cell, padded by the hairline (the springs rest at the
+        // selected segment, so the pill sits exactly there).
+        let seg_w = control.width() / Tab::ALL.len() as f32;
+        let pad = m.t();
+        let pill = Rect::from_x_y_ranges(
+            control.left() + pad..=control.left() + seg_w - pad,
+            control.top() + pad..=control.bottom() - pad,
+        );
+        let tab_fills: Vec<(Rect, Color32)> = fills
+            .iter()
+            .copied()
+            .filter(|(r, _)| tabs.contains_rect(*r) && *r != panel && *r != header)
+            .collect();
+        assert_eq!(
+            tab_fills.len(),
+            2,
+            "ppp {ppp}: the platter and the pill, nothing else: {tab_fills:?}"
+        );
+        assert!(
+            tab_fills.contains(&(control, glass_fill)),
+            "ppp {ppp}: the platter {control:?}"
+        );
+        assert!(
+            tab_fills.contains(&(pill, glass_fill)),
+            "ppp {ppp}: the pill {pill:?}"
+        );
     }
 }
 
